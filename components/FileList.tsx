@@ -151,7 +151,7 @@ export default function FileList({
           ))}
           <footer className="dn-catalog-end">
             {!browsing && <p>Você chegou ao fim das gravações.</p>}
-            {!browsing && <button type="button" className="dn-key" onClick={onReturnToRadio}>Voltar ao rádio ↑</button>}
+            {!browsing && <button type="button" className="dn-key dn-catalog-return" onClick={onReturnToRadio}>Voltar ao rádio ↑</button>}
             {!browsing && <button type="button" className="dn-key" onClick={onRefresh}>Atualizar gravações</button>}
           </footer>
         </div>

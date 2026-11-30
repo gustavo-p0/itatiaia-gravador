@@ -367,6 +367,7 @@ body {
 }
 
 @media (min-width: 1024px) {
+  .dn-catalog-return { display: none; }
   .dn-page:not(.dn-page--opening) { width: min(calc(100% - 64px), 1264px); padding-top: 44px; }
   .dn-header { margin-bottom: 28px; }
   .dn-page:not(.dn-page--opening) .dn-brand { width: 144px; height: 70px; }

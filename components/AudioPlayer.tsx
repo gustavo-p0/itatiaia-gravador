@@ -33,6 +33,7 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
   const meterRef = useRef<AudioMeterHandle>(null);
   const transportRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
+  const undoRef = useRef<HTMLButtonElement>(null);
   const compactRef = useRef<HTMLDivElement>(null);
   const restoring = useRef<AbortController | null>(null);
   const prepared = useRef(false);
@@ -63,6 +64,7 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
   const stateIcon = missing || error ? "circle-alert" : loading ? "loader-circle" : playing ? "audio-lines" : position ? "pause" : "play";
   const stateLabel = missing ? "Indisponível" : error ? "Erro" : loading ? "Carregando" : playing ? "Reproduzindo" : position ? "Pausada" : "Pronta";
   const invalidCheckpoint = duration > 0 && previous >= duration;
+  const canUndo = previous > 0 && duration > 0 && !invalidCheckpoint && !missing && !error && !recovering;
   const dateLabel = recordingLabel(file);
 
   useEffect(() => { onStatus(status); }, [onStatus, status]);
@@ -247,13 +249,15 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
 
   async function undoRestart() {
     const audio = audioRef.current;
-    if (!audio || disabled || !previous) return;
+    if (!audio || !canUndo || restoring.current) return;
     const recovery = new AbortController();
     restoring.current = recovery;
     const before = audio.currentTime;
     audio.pause();
+    syncPlaying(audio);
     setRecovering(true);
     setRecoveryError("");
+    let restored = false;
     try {
       await seekForRecovery(audio, previous, recovery.signal);
       if (recovery.signal.aborted) return;
@@ -262,6 +266,7 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
       setPosition(previous);
       onProgress(id, previous);
       setPrevious(0);
+      restored = true;
       setMessage(`Reinício desfeito. Você voltou a ${describeTime(previous)}. Gravação pausada.`);
     } catch {
       if (recovery.signal.aborted) return;
@@ -271,7 +276,7 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
       restoring.current = null;
       if (!recovery.signal.aborted) {
         setRecovering(false);
-        requestAnimationFrame(() => primaryRef.current?.focus());
+        requestAnimationFrame(() => (restored ? primaryRef.current : undoRef.current)?.focus());
       }
     }
   }
@@ -382,8 +387,11 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
         ) : previous > 0 ? (
           <div className="dn-recovery">
             <p>Ponto anterior <strong>{formatClock(previous)}</strong></p>
-            <button type="button" className="dn-key" disabled={disabled} onClick={undoRestart}
-              aria-label={`Desfazer reinício e voltar a ${describeTime(previous)}`}><RadioIcon name="rotate-ccw" size={16} /> Desfazer reinício</button>
+            <button type="button" ref={undoRef} className="dn-key" disabled={!canUndo} onClick={undoRestart}
+              aria-busy={recovering} aria-label={recovering ? undefined : `Desfazer reinício e voltar a ${describeTime(previous)}`}>
+              <RadioIcon name={recovering ? "loader-circle" : "rotate-ccw"} size={16} />
+              {recovering ? "Restaurando…" : " Desfazer reinício"}
+            </button>
           </div>
         ) : position > 0 && !playing && !missing && !error ? (
           <div className="dn-recovery">

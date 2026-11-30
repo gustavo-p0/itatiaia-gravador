@@ -27,3 +27,22 @@ test("falha de mídia ou troca de gravação cancela a recuperação", async () 
   signal.abort();
   await assert.rejects(switched);
 });
+
+test("ignora eventos de outra busca até atingir o ponto anterior", async () => {
+  const audio = media();
+  let settled = false;
+  const pending = seekForRecovery(audio, 1200, new AbortController().signal);
+  void pending.then(() => { settled = true; }, () => { settled = true; });
+
+  audio.currentTime = 7;
+  audio.dispatchEvent(new Event("seeked"));
+  audio.seeking = true;
+  audio.currentTime = 1200;
+  audio.dispatchEvent(new Event("seeked"));
+  await Promise.resolve();
+  assert.equal(settled, false);
+
+  audio.seeking = false;
+  audio.dispatchEvent(new Event("seeked"));
+  await pending;
+});
