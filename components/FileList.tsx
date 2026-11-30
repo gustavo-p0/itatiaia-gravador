@@ -11,6 +11,7 @@ interface FileListProps {
   progress: Record<string, { position: number; finished?: boolean } | undefined>;
   playerStatus: string;
   browsing: boolean;
+  hasCompactPlayer: boolean;
   onBrowseChange: (browsing: boolean) => void;
   onSelect: (file: Recording) => void;
   onReturnToRadio: () => void;
@@ -18,11 +19,12 @@ interface FileListProps {
 }
 
 export default function FileList({
-  files, currentFileId, progress, playerStatus, browsing, onBrowseChange, onSelect, onReturnToRadio, onRefresh,
+  files, currentFileId, progress, playerStatus, browsing, hasCompactPlayer, onBrowseChange, onSelect, onReturnToRadio, onRefresh,
 }: FileListProps) {
   const groups = useMemo(() => groupRecordings(files), [files]);
   const [month, setMonth] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const showMenu = browsing && menuOpen;
   const [catalogStart, setCatalogStart] = useState("");
   const origin = useRef({ key: "", label: "", scroll: 0 });
   const monthButton = useRef<HTMLButtonElement>(null);
@@ -35,10 +37,10 @@ export default function FileList({
     : start === 0 ? groups : [groups[start], ...groups.slice(0, start), ...groups.slice(start + 1)];
 
   useEffect(() => {
-    if (!menuOpen || !menu.current) return;
+    if (!showMenu || !menu.current) return;
     const current = menu.current.querySelector<HTMLButtonElement>("[aria-current='true']");
     (current ?? menu.current.querySelector<HTMLButtonElement>("button"))?.focus();
-  }, [menuOpen]);
+  }, [showMenu]);
 
   function closeMenu() {
     setMenuOpen(false);
@@ -58,7 +60,7 @@ export default function FileList({
       onBrowseChange(true);
       window.scrollTo(0, 0);
     }
-    if (menuOpen) closeMenu();
+    if (showMenu) closeMenu();
     else setMenuOpen(true);
   }
 
@@ -79,9 +81,9 @@ export default function FileList({
 
   return (
     <section className="dn-catalog" aria-labelledby="dn-catalog-title">
-      {browsing && <button type="button" className="dn-key dn-back-to-radio" onClick={() => { setMenuOpen(false); onReturnToRadio(); }}><RadioIcon name="arrow-left" size={16} /> Voltar ao rádio</button>}
+      {browsing && !hasCompactPlayer && <button type="button" className="dn-key dn-back-to-radio" onClick={onReturnToRadio}><RadioIcon name="arrow-left" size={16} /> Voltar ao rádio</button>}
       <div className="dn-catalog-head" onKeyDown={event => {
-        if (event.key === "Escape" && menuOpen) { event.preventDefault(); closeMenu(); }
+        if (event.key === "Escape" && showMenu) { event.preventDefault(); closeMenu(); }
       }}>
         <div className="dn-catalog-title">
           <h2 id="dn-catalog-title">Gravações</h2>
@@ -89,12 +91,12 @@ export default function FileList({
         </div>
         {groups.length > 0 && (
           <button ref={monthButton} type="button" className="dn-key dn-month-button" onClick={browseMonths}
-            aria-expanded={menuOpen} aria-controls={menuOpen ? "dn-months" : undefined}
+            aria-expanded={showMenu} aria-controls={showMenu ? "dn-months" : undefined}
             aria-label={browsing ? `Escolher mês, ${currentMonth?.label}` : undefined}>
-            <RadioIcon name="calendar-days" size={16} /> {browsing ? currentMonth?.label.split(" de ")[0] : "Escolher mês"} <RadioIcon name={menuOpen ? "chevron-up" : "chevron-down"} size={16} />
+             <RadioIcon name="calendar-days" size={16} /> {browsing ? currentMonth?.label.split(" de ")[0] : "Escolher mês"} <RadioIcon name={showMenu ? "chevron-up" : "chevron-down"} size={16} />
           </button>
         )}
-        {menuOpen && (
+        {showMenu && (
           <div className="dn-month-menu" id="dn-months" ref={menu} aria-label="Mês das gravações">
             <strong>Mês das gravações</strong>
             {groups.map(group => (

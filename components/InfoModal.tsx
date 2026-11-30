@@ -28,16 +28,15 @@ export default function InfoModal() {
                 <img src="/dona-da-noite/itatiaia.svg" alt="Itatiaia" width={76} height={18} />
               </div>
               <div className="dn-postcard-dial">
-                <small>Programação da madrugada</small>
-                <span>Todos os dias · 00h às 04h</span>
+                <strong>Dona da Noite</strong>
+                <div className="dn-postcard-hours"><span>Todos os dias</span> <b>00h – 04h</b></div>
               </div>
             </div>
-            <strong>Dona da Noite</strong>
             <div className="dn-postcard-credits">
               <figure>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src="/dona-da-noite/assinatura-tinelao.svg" alt="" width={145} height={50} />
-                <figcaption>Gilberto de Veiga</figcaption>
+                 <figcaption>Gilberto da Veiga</figcaption>
               </figure>
               <figure>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -46,7 +45,7 @@ export default function InfoModal() {
               </figure>
             </div>
           </div>
-          <p>Quem comanda o Dona da Noite é a dupla Gilberto de Veiga, o Tinelão, e Gutemberg Gomes, o Gut.</p>
+          <p>Quem comanda o Dona da Noite é a dupla Gilberto da Veiga, o Tinelão, e Gutemberg Gomes, o Gut.</p>
           <p>Entre uma música e outra, os dois batem papo com quem está na escuta. A Oração do Dia também faz parte da madrugada.</p>
         </section>
         <section>

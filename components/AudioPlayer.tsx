@@ -1,7 +1,7 @@
 "use client";
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
-import AudioMeter from "@/components/AudioMeter";
+import AudioMeter, { type AudioMeterHandle } from "@/components/AudioMeter";
 import SkipButton from "@/components/SkipButton";
 import RadioIcon from "@/components/RadioIcon";
 import { browserStorage, checkpoint, discardCheckpoint, finishRecovery, readCheckpoint, readPosition, savePosition } from "@/lib/listening-progress.mjs";
@@ -13,6 +13,7 @@ interface AudioPlayerProps {
   file: Recording;
   missing: boolean;
   compact: boolean;
+  onReturnToRadio: () => void;
   onStatus: (status: string) => void;
   onProgress: (id: string, position: number, finished?: boolean) => void;
   onEnded: () => void;
@@ -24,16 +25,19 @@ export interface AudioPlayerHandle {
 }
 
 const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function AudioPlayer({
-  file, missing, compact, onStatus, onProgress, onEnded,
+  file, missing, compact, onReturnToRadio, onStatus, onProgress, onEnded,
 }, ref) {
   const { id } = file;
   const src = missing ? undefined : `/api/files/${encodeURIComponent(id)}/`;
   const audioRef = useRef<HTMLAudioElement>(null);
+  const meterRef = useRef<AudioMeterHandle>(null);
   const transportRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
   const compactRef = useRef<HTMLDivElement>(null);
   const restoring = useRef<AbortController | null>(null);
   const prepared = useRef(false);
+  const autoPlayPending = useRef(true);
+  const playRequest = useRef(0);
   const lastSaved = useRef<number | null>(null);
   const [position, setPosition] = useState(() => readPosition(browserStorage(), id));
   const [previous, setPrevious] = useState(() => readCheckpoint(browserStorage(), id));
@@ -49,7 +53,7 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
 
   const description = missing ? "Esta gravação não está disponível." : error ? "Falha ao carregar. Tente de novo."
     : loading ? "Carregando gravação…" : playing ? "Reprodução em andamento"
-    : position > 0 ? "Salvo neste navegador" : "Toque em Ouvir para começar.";
+    : position > 0 ? "Progresso salvo neste computador" : "Toque em Ouvir para começar.";
   const action = playing ? "Pausar" : position > 0 ? "Continuar" : "Ouvir";
   const status = missing ? "Indisponível" : error ? "Erro ao carregar" : loading ? "Carregando"
     : playing ? "Reproduzindo" : position > 0 ? `Pausada · Continuar de ${formatListeningPoint(position)}` : "Pronta para ouvir";
@@ -84,6 +88,7 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
     const save = () => persist(audio, true);
     window.addEventListener("pagehide", save);
     return () => {
+      playRequest.current++;
       window.removeEventListener("pagehide", save);
       persist(audio);
       restoring.current?.abort();
@@ -135,7 +140,7 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
     }
     prepared.current = true;
     setPosition(start);
-    setLoading(false);
+    if (autoPlayPending.current) play(audio);
   }
 
   function retry() {
@@ -143,24 +148,34 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
     if (!audio || !src) return;
     setError(false);
     setLoading(true);
-    setPlaying(true);
     setDuration(0);
     prepared.current = false;
     audio.load();
+    syncPlaying(audio);
     play(audio);
   }
 
-  const play = useCallback((audio: HTMLAudioElement) => {
-    void audio.play().catch(playError => {
-      if (playError.name === "NotAllowedError") {
-        setPlaying(false);
-      } else if (playError.name !== "AbortError") {
-        setPlaying(false);
-        setLoading(false);
-        setError(true);
-      }
-    });
+  const syncPlaying = useCallback((audio: HTMLAudioElement) => {
+    const isPlaying = !audio.paused && !audio.ended && !audio.error;
+    setPlaying(isPlaying);
+    return isPlaying;
   }, []);
+
+  const play = useCallback((audio: HTMLAudioElement) => {
+    autoPlayPending.current = false;
+    const request = ++playRequest.current;
+    const playback = audio.play();
+    syncPlaying(audio);
+    void playback.then(() => {
+      if (request === playRequest.current && syncPlaying(audio)) meterRef.current?.prepare();
+    }).catch(playError => {
+      if (request !== playRequest.current || syncPlaying(audio) || playError.name === "AbortError") return;
+      setLoading(false);
+      if (playError.name !== "NotAllowedError") setError(true);
+    });
+    // Start the audio context during a user gesture when the platform requires one.
+    if (navigator.userActivation?.isActive ?? true) meterRef.current?.prepare();
+  }, [syncPlaying]);
 
   useImperativeHandle(ref, () => ({
     playSelected() {
@@ -171,15 +186,18 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
       const audio = audioRef.current;
       if (!audio) return;
       audio.pause();
+      syncPlaying(audio);
       persist(audio, true);
     },
-  }), [persist, play, src]);
+  }), [persist, play, src, syncPlaying]);
 
   function togglePlay() {
     const audio = audioRef.current;
     if (!audio) return;
-    if (!audio.paused && canPause) audio.pause();
-    else if (!disabled && audio.paused) play(audio);
+    if (!audio.paused && !audio.ended) {
+      audio.pause();
+      syncPlaying(audio);
+    } else if (!disabled) play(audio);
   }
 
   const skip = useCallback((delta: number) => {
@@ -315,15 +333,20 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
           setPosition(audio.currentTime);
           persist(audio);
         }}
-        onPlay={() => setPlaying(true)}
-        onPlaying={() => { setPlaying(true); setLoading(false); setError(false); }}
-        onPause={event => { setPlaying(false); setLoading(false); persist(event.currentTarget, true); }}
+        onPlay={event => { syncPlaying(event.currentTarget); }}
+        onPlaying={event => {
+          if (syncPlaying(event.currentTarget)) { setLoading(false); setError(false); }
+        }}
+        onPause={event => {
+          if (!syncPlaying(event.currentTarget)) setLoading(!prepared.current && !event.currentTarget.error);
+          persist(event.currentTarget, true);
+        }}
         onWaiting={event => { if (!event.currentTarget.paused && !event.currentTarget.seeking) setLoading(true); }}
         onCanPlay={() => { if (prepared.current) setLoading(false); }}
         onEnded={finish}
         onError={() => { if (src) { setPlaying(false); setLoading(false); setError(true); } }} />
       <div className={compact ? "dn-hidden" : "dn-audio-face"}>
-        <AudioMeter audioRef={audioRef} active={playing && !loading && !error && !missing} />
+        <AudioMeter ref={meterRef} audioRef={audioRef} active={playing && !loading && !error && !missing} />
         <div className="dn-lcd">
           <div className="dn-lcd-status" role="status"><span>{description}</span><span className="dn-state"><RadioIcon name={stateIcon} size={13} />{stateLabel}</span></div>
           <h2 tabIndex={-1} id="dn-edition-heading">{recordingDate(file) ? dateLabel.replace(", ", ",\n") : dateLabel}</h2>
@@ -379,6 +402,9 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
             <span>{formatClock(position)}</span>
           </div>
           {controls(true)}
+          <button type="button" className="dn-key dn-compact-return" onClick={onReturnToRadio}>
+            <RadioIcon name="arrow-left" size={16} /> Voltar ao rádio
+          </button>
         </div>
       )}
     </>

@@ -14,9 +14,9 @@ export default function LoadingOverlay({ animationKey, onArtworkReady, error, on
       <div className="dn-tuning">
         <div className="dn-tuning-display">
           <picture key={animationKey}>
-            <source media="(prefers-reduced-motion: reduce)" srcSet="/dona-da-noite/paisagem-itatiaia-estatica.png" />
+            <source media="(prefers-reduced-motion: reduce)" srcSet="/dona-da-noite/paisagem-32bits-estatica.png" />
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={`/dona-da-noite/chiado-paisagem-sem-titulo.gif?abertura=${animationKey}`} alt=""
+            <img src={`/dona-da-noite/chiado-paisagem-32bits.gif?abertura=${animationKey}`} alt=""
               width={312} height={208} onLoad={onArtworkReady} onError={onArtworkReady}
               ref={image => { if (image?.complete) onArtworkReady(); }} />
           </picture>

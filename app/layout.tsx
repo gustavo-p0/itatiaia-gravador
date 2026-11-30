@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Chakra_Petch, Inter, VT323 } from "next/font/google";
+import { Barlow_Condensed, Chakra_Petch, Inter, VT323 } from "next/font/google";
 import "./globals.css";
 import Providers from "@/components/Providers";
 
@@ -19,6 +19,13 @@ const chakra = Chakra_Petch({
 const pixel = VT323({
   variable: "--font-pixel",
   weight: "400",
+  subsets: ["latin"],
+  display: "swap",
+});
+
+const postcard = Barlow_Condensed({
+  variable: "--font-postcard",
+  weight: "900",
   subsets: ["latin"],
   display: "swap",
 });
@@ -45,7 +52,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="pt-BR" className={`${inter.variable} ${chakra.variable} ${pixel.variable}`}>
+    <html lang="pt-BR" className={`${inter.variable} ${chakra.variable} ${pixel.variable} ${postcard.variable}`}>
       <body className="antialiased min-h-screen">
         <Providers>{children}</Providers>
       </body>

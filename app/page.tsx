@@ -112,12 +112,17 @@ export default function HomePage() {
     void fetchFiles();
   }
 
-  function returnToRadio() {
+  function showRadio(behavior: ScrollBehavior) {
     setBrowsing(false);
     requestAnimationFrame(() => {
-      window.scrollTo(0, 0);
+      window.scrollTo({ top: 0, behavior });
       document.getElementById("dn-edition-heading")?.focus({ preventScroll: true });
     });
+  }
+
+  function returnToRadio() {
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    showRadio(reducedMotion ? "instant" : "smooth");
   }
 
   function selectFile(recording: Recording) {
@@ -129,7 +134,7 @@ export default function HomePage() {
       setBrowsing(false);
     });
     player.current?.playSelected();
-    returnToRadio();
+    showRadio("instant");
   }
 
   function advanceRecording() {
@@ -184,7 +189,7 @@ export default function HomePage() {
               {file && (
                 <section className="dn-radio" aria-label="Rádio">
                   <AudioPlayer key={`${file.id}-${missing}`} ref={player} file={file} missing={missing} compact={browsing}
-                    onStatus={setPlayerStatus} onProgress={recordProgress} onEnded={advanceRecording} />
+                    onReturnToRadio={returnToRadio} onStatus={setPlayerStatus} onProgress={recordProgress} onEnded={advanceRecording} />
                   <div className="dn-radio-ad"><Advertising /></div>
                 </section>
               )}
@@ -204,7 +209,8 @@ export default function HomePage() {
                 </div>
               )}
               <FileList files={files} currentFileId={file?.id} progress={progress} playerStatus={playerStatus}
-                browsing={browsing} onBrowseChange={setBrowsing} onSelect={selectFile} onReturnToRadio={returnToRadio}
+                browsing={browsing} hasCompactPlayer={Boolean(file && !missing)}
+                onBrowseChange={setBrowsing} onSelect={selectFile} onReturnToRadio={returnToRadio}
                 onRefresh={fetchFiles} />
             </div>
           </main>
