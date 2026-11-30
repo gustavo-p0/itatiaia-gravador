@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { advertisers, rotateAds } from "@/lib/advertising.mjs";
+import { advertisers } from "@/lib/advertising.mjs";
 import { browserStorage } from "@/lib/listening-progress.mjs";
 import RadioIcon from "./RadioIcon";
 
@@ -11,15 +11,17 @@ export default function Advertising() {
   const [index, setIndex] = useState(0);
   const [focused, setFocused] = useState(false);
   const [hovered, setHovered] = useState(false);
+  const [hidden, setHidden] = useState(false);
   const [paused, setPaused] = useState(() => {
     try { return browserStorage()?.getItem(pauseKey) === "1"; } catch { return false; }
   });
 
   useEffect(() => {
-    if (!paused && !focused && !hovered) return rotateAds(() => {
-      if (!document.hidden) setIndex(index => (index + 1) % advertisers.length);
-    });
-  }, [paused, focused, hovered]);
+    const syncVisibility = () => setHidden(document.hidden);
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => document.removeEventListener("visibilitychange", syncVisibility);
+  }, []);
 
   function toggleRotation() {
     setPaused(!paused);
@@ -41,6 +43,11 @@ export default function Advertising() {
       <button type="button" className="dn-ad-pause" onClick={toggleRotation} aria-label={action} title={action}>
         <RadioIcon name={paused ? "play" : "pause"} size={14} />
       </button>
+      <div className="dn-ad-timer" aria-hidden="true">
+        <div key={index} className="dn-ad-timer-fill"
+          style={{ animationPlayState: paused || focused || hovered || hidden ? "paused" : "running" }}
+          onAnimationEnd={() => setIndex(current => (current + 1) % advertisers.length)} />
+      </div>
     </div>
   );
 }

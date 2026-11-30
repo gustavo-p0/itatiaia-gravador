@@ -105,7 +105,7 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
     if (!compactVisible || !compactRef.current) return;
     const bar = compactRef.current;
     const page = document.documentElement;
-    const reserve = () => page.style.setProperty("--dn-compact-height", `${bar.offsetHeight}px`);
+    const reserve = () => page.style.setProperty("--dn-compact-height", `calc(${bar.offsetHeight}px + var(--dn-compact-gap))`);
     const observer = new ResizeObserver(reserve);
     reserve();
     observer.observe(bar);

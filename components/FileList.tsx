@@ -111,7 +111,7 @@ export default function FileList({
           <button type="button" className="dn-key" onClick={onRefresh}>Atualizar gravações</button>
         </div>
       ) : (
-        <>
+        <div className="dn-catalog-scroll">
           {months.map((group, index) => (
             <section className="dn-month" key={group.key} aria-labelledby={`dn-month-${group.key}`}>
               <h3 id={`dn-month-${group.key}`} tabIndex={-1} className={!browsing && index === 0 ? "sr-only" : undefined}
@@ -152,7 +152,7 @@ export default function FileList({
             {!browsing && <button type="button" className="dn-key" onClick={onReturnToRadio}>Voltar ao rádio ↑</button>}
             {!browsing && <button type="button" className="dn-key" onClick={onRefresh}>Atualizar gravações</button>}
           </footer>
-        </>
+        </div>
       )}
     </section>
   );
