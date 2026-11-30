@@ -1,28 +1,61 @@
-"use client";
+import { advertisers } from "@/lib/advertising.mjs";
 
-// Loading overlay with sliding vinyl animation
-export default function LoadingOverlay() {
+const [thermas, beijaFlor, xodo, dede, ramah] = advertisers;
+const sponsors = [beijaFlor, xodo, thermas, dede, ramah];
+
+export default function LoadingOverlay({ animationKey, onArtworkReady, error, onRetry }: {
+  animationKey: number;
+  onArtworkReady: () => void;
+  error: boolean;
+  onRetry: () => void;
+}) {
   return (
-    <div className="absolute inset-0 flex flex-col items-center justify-center z-10" style={{ background: 'linear-gradient(180deg, #2d251b 0%, #1a1510 100%)', boxShadow: 'inset 0 0 40px rgba(0,0,0,0.8)' }}>
-      <div className="relative w-24 h-24 mb-4">
-        <div className="absolute inset-0 flex items-center justify-center">
-          <div className="w-20 h-20 rounded-sm bg-gradient-to-br from-neutral-800 to-neutral-950 border border-neutral-600" style={{ transform: 'rotate(-10deg) translateX(-8px)' }} />
-          <div className="absolute w-20 h-20 rounded-sm bg-gradient-to-br from-neutral-800 to-neutral-950 border border-neutral-600 flex items-center justify-center" style={{ animation: 'slideOut 1.5s ease-in-out infinite' }}>
-            <div className="absolute w-16 h-16 rounded-full bg-gradient-to-br from-neutral-900 to-black" />
-            <div className="absolute w-4 h-4 rounded-full bg-neutral-950" />
-            <div className="absolute w-2 h-2 rounded-full bg-amber-500" />
-            <div className="absolute inset-0 rounded-full border-2 border-transparent border-t-amber-600 animate-spin" style={{ animationDuration: '2s' }} />
-          </div>
+    <div className="dn-opening">
+      <div className="dn-tuning">
+        <div className="dn-tuning-display">
+          <picture key={animationKey}>
+            <source media="(prefers-reduced-motion: reduce)" srcSet="/dona-da-noite/chiado-titulo-estatico.png" />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={`/dona-da-noite/chiado-dona-da-noite.gif?abertura=${animationKey}`} alt=""
+              width={320} height={208} onLoad={onArtworkReady} onError={onArtworkReady}
+              ref={image => { if (image?.complete) onArtworkReady(); }} />
+          </picture>
+          <strong>{error ? "Sem sinal" : "Sintonizando…"}</strong>
+        </div>
+        <div className="dn-tuning-status">
+          {error ? (
+            <>
+              <p role="alert">Não foi possível carregar as gravações.</p>
+              <button type="button" className="dn-key" onClick={onRetry}>Tentar novamente</button>
+            </>
+          ) : (
+            <>
+              <p role="status">Carregando gravações…</p>
+              <picture>
+                <source media="(prefers-reduced-motion: reduce)" srcSet="/dona-da-noite/indicador-sintonia-estatico.png" />
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/dona-da-noite/indicador-sintonia.gif" alt="" width={70} height={16} />
+              </picture>
+            </>
+          )}
         </div>
       </div>
-      <h2 className="text-center italic font-bold mb-1" style={{ color: '#d4a84b', fontFamily: 'Georgia, serif' }}>Carregando...</h2>
-      <p className="text-center text-sm" style={{ color: '#8b6b3d' }}>Acordando o defunto da soneca... 😴💤</p>
-      <style jsx>{`
-        @keyframes slideOut {
-          0%, 100% { transform: translateX(0) rotate(-5deg); }
-          50% { transform: translateX(12px) rotate(0deg); }
-        }
-      `}</style>
+      <div className="dn-opening-program">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/dona-da-noite/dupla-recorte-abertura.png" alt="" width={120} height={70} />
+        <div><small>Na madrugada</small><strong>Gut e Tinelão</strong><p>Todos os dias · 00h às 04h</p></div>
+      </div>
+      <div className="dn-opening-sponsors">
+        <p>Patrocinadores</p>
+        <ul>
+          {sponsors.map(ad => (
+            <li key={ad.name} className={`dn-sponsor--${ad.theme}`}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={`/dona-da-noite/${ad.logo}`} alt={ad.name} />
+            </li>
+          ))}
+        </ul>
+      </div>
     </div>
   );
 }

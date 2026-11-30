@@ -1,376 +1,388 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
-import { formatDuration } from "@/lib/utils";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import AudioMeter from "@/components/AudioMeter";
+import SkipButton from "@/components/SkipButton";
+import RadioIcon from "@/components/RadioIcon";
+import { browserStorage, checkpoint, discardCheckpoint, finishRecovery, readCheckpoint, readPosition, savePosition } from "@/lib/listening-progress.mjs";
+import { recordingDate, recordingLabel, type Recording } from "@/lib/recordings.mjs";
+import { seekForRecovery } from "@/lib/recovery-seek.mjs";
+import { describeTime, formatClock, formatListeningPoint } from "@/lib/utils";
 
 interface AudioPlayerProps {
-  src: string | null;
-  fileId?: string;
-  onEnded?: () => void;
-  onPrev?: () => void;
-  onNext?: () => void;
-  hasPrev?: boolean;
-  hasNext?: boolean;
-  onClear?: () => void;
-  onSongRecognized?: (song: { title: string; artist: string; album: string | null }) => void;
-  loadingAudio?: boolean;
-  onAudioReady?: () => void;
-  onLoadingStart?: () => void;
-  onPlayingChange?: (playing: boolean) => void;
+  file: Recording;
+  missing: boolean;
+  compact: boolean;
+  onStatus: (status: string) => void;
+  onProgress: (id: string, position: number, finished?: boolean) => void;
+  onEnded: () => void;
 }
 
-export default function AudioPlayer({ src, fileId, onEnded, onPrev, onNext, hasPrev, hasNext, onClear, onSongRecognized, loadingAudio, onAudioReady, onLoadingStart, onPlayingChange }: AudioPlayerProps) {
+export interface AudioPlayerHandle {
+  playSelected: () => void;
+  pauseAndSave: () => void;
+}
+
+const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function AudioPlayer({
+  file, missing, compact, onStatus, onProgress, onEnded,
+}, ref) {
+  const { id } = file;
+  const src = missing ? undefined : `/api/files/${encodeURIComponent(id)}/`;
   const audioRef = useRef<HTMLAudioElement>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const recognitionTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const [playing, setPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
+  const transportRef = useRef<HTMLDivElement>(null);
+  const primaryRef = useRef<HTMLButtonElement>(null);
+  const compactRef = useRef<HTMLDivElement>(null);
+  const restoring = useRef<AbortController | null>(null);
+  const prepared = useRef(false);
+  const lastSaved = useRef<number | null>(null);
+  const [position, setPosition] = useState(() => readPosition(browserStorage(), id));
+  const [previous, setPrevious] = useState(() => readCheckpoint(browserStorage(), id));
   const [duration, setDuration] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const errorTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const autoPlayTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isAutoPlayingRef = useRef(false);
+  const [playing, setPlaying] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [recovering, setRecovering] = useState(false);
+  const [transportAbove, setTransportAbove] = useState(false);
+  const [message, setMessage] = useState("");
+  const [recoveryError, setRecoveryError] = useState("");
+  const compactVisible = !missing && (compact || transportAbove);
 
-useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
+  const description = missing ? "Esta gravação não está disponível." : error ? "Falha ao carregar. Tente de novo."
+    : loading ? "Carregando gravação…" : playing ? "Reprodução em andamento"
+    : position > 0 ? "Salvo neste navegador" : "Toque em Ouvir para começar.";
+  const action = playing ? "Pausar" : position > 0 ? "Continuar" : "Ouvir";
+  const status = missing ? "Indisponível" : error ? "Erro ao carregar" : loading ? "Carregando"
+    : playing ? "Reproduzindo" : position > 0 ? `Pausada · Continuar de ${formatListeningPoint(position)}` : "Pronta para ouvir";
+  const disabled = missing || error || loading || recovering || !duration;
+  const canPause = playing && !missing && !error && !recovering;
+  const errorAction = error && !missing;
+  const stateIcon = missing || error ? "circle-alert" : loading ? "loader-circle" : playing ? "audio-lines" : position ? "pause" : "play";
+  const stateLabel = missing ? "Indisponível" : error ? "Erro" : loading ? "Carregando" : playing ? "Reproduzindo" : position ? "Pausada" : "Pronta";
+  const invalidCheckpoint = duration > 0 && previous >= duration;
+  const dateLabel = recordingLabel(file);
 
-    const storageKey = fileId ? `audio_pos_${fileId}` : null;
-    const savedTime = storageKey ? localStorage.getItem(storageKey) : null;
-    if (savedTime && src && audio.src) {
-      const time = parseFloat(savedTime);
-      if (!isNaN(time)) audio.currentTime = time;
-    }
+  useEffect(() => { onStatus(status); }, [onStatus, status]);
 
-    const handleTimeUpdate = () => {
-      setCurrentTime(audio.currentTime);
-      if (storageKey) localStorage.setItem(storageKey, audio.currentTime.toString());
-    };
-
-    const handleEnded = () => { 
-      setPlaying(false); 
-      if (onPlayingChange) onPlayingChange(false);
-      if (storageKey) localStorage.removeItem(storageKey); 
-      onEnded?.(); 
-    };
-    const handleLoadedMetadata = () => {
-      const dur = audio.duration;
-      if (dur && isFinite(dur) && dur > 0 && !isNaN(dur)) {
-        setDuration(dur);
-      }
-    };
-    const handleWaiting = () => { setLoading(true); setError(null); };
-    const handleLoadStart = () => { setLoading(true); if (onLoadingStart) onLoadingStart(); setError(null); };
-    const handlePlaying = () => { 
-      setLoading(false); 
-      setError(null);
-      if (errorTimeoutRef.current) {
-        clearTimeout(errorTimeoutRef.current);
-        errorTimeoutRef.current = null;
-      }
-      if (isAutoPlayingRef.current) {
-        setPlaying(true);
-        isAutoPlayingRef.current = false;
-      }
-      if (onPlayingChange) onPlayingChange(true);
-      if (audio.duration && isFinite(audio.duration) && duration === 0) {
-        setDuration(audio.duration);
-      }
-    };
-    const handleError = (e: Event) => { 
-      const audioErr = (e.target as HTMLAudioElement)?.error;
-      if (errorTimeoutRef.current) {
-        clearTimeout(errorTimeoutRef.current);
-      }
-      errorTimeoutRef.current = setTimeout(() => {
-        if (playing || loading) {
-          setError(null);
-        }
-      }, 2000);
-      setLoading(false); 
-      setPlaying(false); 
-      const msg = audioErr?.message || 'Erro ao carregar';
-      if (!msg.includes(' Aborted')) {
-        setError(msg);
-      }
-    };
-    const handleCanPlay = () => {
-      setLoading(false);
-      if (onAudioReady) onAudioReady();
-      if (audio.duration && isFinite(audio.duration)) {
-        setDuration(audio.duration);
-      }
-    };
-
-    const handleCanPlayThrough = () => {
-      setLoading(false);
-      if (onAudioReady) onAudioReady();
-      if (audio.duration && isFinite(audio.duration) && audio.duration > 0) {
-        setDuration(audio.duration);
-      }
-    };
-
-    audio.addEventListener("timeupdate", handleTimeUpdate);
-    audio.addEventListener("loadstart", handleLoadStart);
-    audio.addEventListener("loadedmetadata", handleLoadedMetadata);
-    audio.addEventListener("canplaythrough", handleCanPlayThrough);
-    audio.addEventListener("ended", handleEnded);
-    audio.addEventListener("waiting", handleWaiting);
-    audio.addEventListener("playing", handlePlaying);
-    audio.addEventListener("error", handleError);
-    audio.addEventListener("canplay", handleCanPlay);
-
-    return () => {
-      audio.removeEventListener("timeupdate", handleTimeUpdate);
-      audio.removeEventListener("loadstart", handleLoadStart);
-      audio.removeEventListener("loadedmetadata", handleLoadedMetadata);
-      audio.removeEventListener("canplaythrough", handleCanPlayThrough);
-      audio.removeEventListener("ended", handleEnded);
-      audio.removeEventListener("waiting", handleWaiting);
-      audio.removeEventListener("playing", handlePlaying);
-      audio.removeEventListener("error", handleError);
-      audio.removeEventListener("canplay", handleCanPlay);
-      if (errorTimeoutRef.current) clearTimeout(errorTimeoutRef.current);
-      if (autoPlayTimeoutRef.current) clearTimeout(autoPlayTimeoutRef.current);
-      isAutoPlayingRef.current = false;
-    };
-  }, [onEnded, src, fileId, onSongRecognized]);
-
-  useEffect(() => {
-    if (audioRef.current && src) {
-      setCurrentTime(0);
-      setDuration(0);
-      setPlaying(false);
-      setError(null);
-      audioRef.current.src = src;
-      audioRef.current.load();
-      isAutoPlayingRef.current = true;
-      audioRef.current.play().catch(() => {});
-    } else if (!src) {
-      setCurrentTime(0);
-      setDuration(0);
-      setPlaying(false);
-      isAutoPlayingRef.current = false;
-    }
-  }, [src]);
-
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio || !fileId || !src) return;
-
-    const storageKey = `audio_pos_${fileId}`;
-    const savedTime = localStorage.getItem(storageKey);
-    if (savedTime && audio.src) {
-      const time = parseFloat(savedTime);
-      if (!isNaN(time) && time > 0) {
-        audio.currentTime = time;
-      }
-    }
-  }, [fileId, src]);
-
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio || !fileId) return;
-
-    const handleLoadedMetadata = () => {
-      const storageKey = `audio_pos_${fileId}`;
-      const savedTime = localStorage.getItem(storageKey);
-      if (savedTime) {
-        const time = parseFloat(savedTime);
-        if (!isNaN(time) && time > 0 && time < audio.duration) {
-          audio.currentTime = time;
-        }
-      }
-    };
-
-    audio.addEventListener("loadedmetadata", handleLoadedMetadata);
-    return () => audio.removeEventListener("loadedmetadata", handleLoadedMetadata);
-  }, [fileId]);
-
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    
-    let attempts = 0;
-    const maxAttempts = 60;
-    
-    const checkDuration = () => {
-      if (audio.duration && isFinite(audio.duration) && audio.duration > 0) {
-        setDuration(audio.duration);
-      } else if (attempts < maxAttempts) {
-        attempts++;
-      }
-    };
-    
-    const interval = setInterval(checkDuration, 1000);
-    checkDuration();
-    
-    return () => clearInterval(interval);
-  }, [src]);
-
-  useEffect(() => {
-    if (playing && onSongRecognized) {
-      startRecognition();
-    } else {
-      stopRecognition();
-    }
-    return () => stopRecognition();
-  }, [playing, onSongRecognized]);
-
-  const startRecognition = async () => {
-    if (mediaRecorderRef.current) return;
+  const persist = useCallback((audio: HTMLAudioElement, force = false) => {
+    if (!prepared.current || restoring.current || audio.error || audio.ended || !Number.isFinite(audio.currentTime)) return;
+    const seconds = Math.floor(audio.currentTime);
+    if (!force && seconds === lastSaved.current) return;
     try {
-      const audio = audioRef.current;
-      if (!audio) return;
-      
-      const canCapture = typeof (audio as any).captureStream === 'function' || 
-                        typeof (audio as any).mozCaptureStream === 'function' ||
-                        typeof (audio as any).webkitCaptureStream === 'function';
-      if (!canCapture) {
-        console.log('captureStream not supported on this browser');
+      const storage = browserStorage();
+      savePosition(storage, id, audio.currentTime);
+      if (lastSaved.current === 0 && audio.currentTime > 0) storage?.removeItem(`audio_done_${id}`);
+      lastSaved.current = seconds;
+      onProgress(id, audio.currentTime);
+    } catch {
+      // Listening remains available with storage disabled.
+    }
+  }, [id, onProgress]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const save = () => persist(audio, true);
+    window.addEventListener("pagehide", save);
+    return () => {
+      window.removeEventListener("pagehide", save);
+      persist(audio);
+      restoring.current?.abort();
+      audio.pause();
+    };
+  }, [persist]);
+
+  useEffect(() => {
+    const controls = transportRef.current;
+    if (!controls || compact) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      setTransportAbove(!entry.isIntersecting && entry.boundingClientRect.bottom <= 0);
+    });
+    observer.observe(controls);
+    return () => observer.disconnect();
+  }, [compact]);
+
+  useEffect(() => {
+    if (!compactVisible || !compactRef.current) return;
+    const bar = compactRef.current;
+    const page = document.documentElement;
+    const reserve = () => page.style.setProperty("--dn-compact-height", `${bar.offsetHeight}px`);
+    const observer = new ResizeObserver(reserve);
+    reserve();
+    observer.observe(bar);
+    return () => {
+      observer.disconnect();
+      page.style.removeProperty("--dn-compact-height");
+    };
+  }, [compactVisible]);
+
+  function loadMetadata(audio: HTMLAudioElement) {
+    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    setDuration(audio.duration);
+    if (prepared.current) return;
+    const saved = readPosition(browserStorage(), id);
+    const start = saved < audio.duration ? saved : 0;
+    lastSaved.current = Math.floor(start);
+    if (start > 0) {
+      try { audio.currentTime = start; } catch {
+        audio.pause();
+        setError(true);
+        setLoading(false);
         return;
       }
-      
-      const stream = (audio as any).captureStream?.() || (audio as any).mozCaptureStream?.() || (audio as any).webkitCaptureStream?.();
-      if (!stream || stream.getAudioTracks().length === 0) return;
-      const mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
-      mediaRecorderRef.current = mediaRecorder;
-      chunksRef.current = [];
-      mediaRecorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunksRef.current.push(e.data);
-      };
-      mediaRecorder.onstop = async () => {
-        const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
-        await recognizeSong(blob);
-        if (playing) {
-          recognitionTimeoutRef.current = setTimeout(startRecognition, 30000);
-        }
-      };
-      mediaRecorder.start();
-      setTimeout(() => mediaRecorder.stop(), 10000);
-    } catch (err) {
-      console.error('Recognition error:', err);
+    } else if (saved > 0) {
+      try { savePosition(browserStorage(), id, 0); } catch { /* An old position outside the recording is ignored. */ }
+      onProgress(id, 0);
     }
-  };
+    prepared.current = true;
+    setPosition(start);
+    setLoading(false);
+  }
 
-  const stopRecognition = () => {
-    if (mediaRecorderRef.current?.state === 'recording') {
-      mediaRecorderRef.current.stop();
-    }
-    mediaRecorderRef.current = null;
-    if (recognitionTimeoutRef.current) {
-      clearTimeout(recognitionTimeoutRef.current);
-      recognitionTimeoutRef.current = null;
-    }
-  };
-
-  const recognizeSong = async (blob: Blob) => {
-    try {
-      const formData = new FormData();
-      formData.append('file', blob, 'audio.webm');
-      const res = await fetch('/api/recognize', { method: 'POST', body: formData });
-      const data = await res.json();
-      if (data.success && data.song && onSongRecognized) {
-        onSongRecognized(data.song);
-      }
-    } catch (err) {
-      console.error('Recognition failed:', err);
-    }
-  };
-
-  const togglePlay = useCallback(() => {
+  function retry() {
     const audio = audioRef.current;
     if (!audio || !src) return;
-    const isCurrentlyPlaying = !audio.paused && !audio.ended;
-    if (isCurrentlyPlaying) audio.pause();
-    else audio.play().catch(() => {});
-    setPlaying(!isCurrentlyPlaying);
-  }, [src]);
+    setError(false);
+    setLoading(true);
+    setPlaying(true);
+    setDuration(0);
+    prepared.current = false;
+    audio.load();
+    play(audio);
+  }
 
-  const handleSeek = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+  const play = useCallback((audio: HTMLAudioElement) => {
+    void audio.play().catch(playError => {
+      if (playError.name === "NotAllowedError") {
+        setPlaying(false);
+      } else if (playError.name !== "AbortError") {
+        setPlaying(false);
+        setLoading(false);
+        setError(true);
+      }
+    });
+  }, []);
+
+  useImperativeHandle(ref, () => ({
+    playSelected() {
+      const audio = audioRef.current;
+      if (src && audio && audio.paused && !audio.error) play(audio);
+    },
+    pauseAndSave() {
+      const audio = audioRef.current;
+      if (!audio) return;
+      audio.pause();
+      persist(audio, true);
+    },
+  }), [persist, play, src]);
+
+  function togglePlay() {
     const audio = audioRef.current;
-    if (!audio || !duration) return;
-    audio.currentTime = parseFloat(e.target.value);
-  }, [duration]);
+    if (!audio) return;
+    if (!audio.paused && canPause) audio.pause();
+    else if (!disabled && audio.paused) play(audio);
+  }
 
-  const SKIP_SECONDS = 10;
-
-  const skipBack = useCallback(() => {
+  const skip = useCallback((delta: number) => {
     const audio = audioRef.current;
-    if (!audio || !duration) return;
-    audio.currentTime = Math.max(0, audio.currentTime - SKIP_SECONDS);
-  }, [duration]);
+    if (!audio || !prepared.current || audio.error || restoring.current || !Number.isFinite(audio.duration)) return false;
+    try {
+      const target = Math.min(audio.duration, Math.max(0, audio.currentTime + delta));
+      if (target === audio.currentTime) return false;
+      audio.currentTime = target;
+      setPosition(target);
+      persist(audio);
+      return target > 0 && target < audio.duration;
+    } catch {
+      return false;
+    }
+  }, [persist]);
 
-  const skipForward = useCallback(() => {
-    const audio = audioRef.current;
-    if (!audio || !duration) return;
-    audio.currentTime = Math.min(duration, audio.currentTime + SKIP_SECONDS);
-  }, [duration]);
+  const skipBack = useCallback(() => skip(-10), [skip]);
+  const skipForward = useCallback(() => skip(10), [skip]);
 
-  const stop = useCallback(() => {
+  function restart() {
     const audio = audioRef.current;
-    if (audio) { audio.pause(); audio.currentTime = 0; setPlaying(false); }
-    stopRecognition();
-    if (fileId) localStorage.removeItem(`audio_pos_${fileId}`);
-    if (onClear) onClear();
-  }, [onClear, fileId]);
+    if (!audio || disabled || previous || !audio.paused) return;
+    const before = audio.currentTime;
+    const storage = browserStorage();
+    try {
+      const point = checkpoint(storage, id, before);
+      try {
+        savePosition(storage, id, 0);
+        audio.currentTime = 0;
+      } catch (failure) {
+        try { finishRecovery(storage, id, before); } catch { setPrevious(point); }
+        throw failure;
+      }
+      lastSaved.current = 0;
+      setPrevious(point);
+      setPosition(0);
+      onProgress(id, 0);
+      setRecoveryError("");
+      setMessage(`Recomeçando do início. Ponto anterior guardado em ${describeTime(point)}.`);
+      play(audio);
+      primaryRef.current?.focus();
+    } catch {
+      setRecoveryError("Não foi possível guardar seu ponto. Nada foi alterado.");
+    }
+  }
+
+  async function undoRestart() {
+    const audio = audioRef.current;
+    if (!audio || disabled || !previous) return;
+    const recovery = new AbortController();
+    restoring.current = recovery;
+    const before = audio.currentTime;
+    audio.pause();
+    setRecovering(true);
+    setRecoveryError("");
+    try {
+      await seekForRecovery(audio, previous, recovery.signal);
+      if (recovery.signal.aborted) return;
+      finishRecovery(browserStorage(), id, previous);
+      lastSaved.current = Math.floor(previous);
+      setPosition(previous);
+      onProgress(id, previous);
+      setPrevious(0);
+      setMessage(`Reinício desfeito. Você voltou a ${describeTime(previous)}. Gravação pausada.`);
+    } catch {
+      if (recovery.signal.aborted) return;
+      try { audio.currentTime = before; } catch { /* Keep the recovery available for another attempt. */ }
+      setRecoveryError("Não foi possível concluir a recuperação. Tente novamente.");
+    } finally {
+      restoring.current = null;
+      if (!recovery.signal.aborted) {
+        setRecovering(false);
+        requestAnimationFrame(() => primaryRef.current?.focus());
+      }
+    }
+  }
+
+  function discardInvalidCheckpoint() {
+    if (!invalidCheckpoint) return;
+    try {
+      discardCheckpoint(browserStorage(), id);
+      setPrevious(0);
+      setRecoveryError("");
+      setMessage("Ponto anterior descartado.");
+      requestAnimationFrame(() => primaryRef.current?.focus());
+    } catch {
+      setRecoveryError("Não foi possível descartar o ponto anterior. Tente novamente.");
+    }
+  }
+
+  function finish() {
+    setPlaying(false);
+    setLoading(false);
+    if (restoring.current) return;
+    lastSaved.current = 0;
+    setPosition(0);
+    if (audioRef.current) audioRef.current.currentTime = 0;
+    const storage = browserStorage();
+    try {
+      savePosition(storage, id, 0);
+      storage?.setItem(`audio_done_${id}`, "1");
+    } catch { /* Completion still applies in the current session. */ }
+    onProgress(id, 0, true);
+    onEnded();
+  }
+
+  function controls(isCompact = false) {
+    return (
+      <div className="dn-transport" ref={isCompact ? undefined : transportRef}>
+        <SkipButton direction="back" disabled={disabled} onSkip={skipBack} />
+        <button type="button" className="dn-key dn-primary" ref={isCompact ? undefined : primaryRef}
+          disabled={!missing && !errorAction && !canPause && disabled} aria-busy={loading && !missing && !error}
+          onClick={missing ? () => document.querySelector<HTMLButtonElement>(".dn-month-button")?.focus() : errorAction ? retry : togglePlay}>
+          <RadioIcon name={missing ? "calendar" : errorAction ? "rotate-cw" : canPause ? "pause" : loading ? "loader-circle" : "play"} size={isCompact ? 21 : 25} />
+          {missing ? "Escolher outra data" : error ? "Tentar novamente" : canPause ? "Pausar" : loading ? "Aguarde" : action}
+        </button>
+        <SkipButton direction="forward" disabled={disabled} onSkip={skipForward} />
+      </div>
+    );
+  }
 
   return (
-    <div className="flex flex-col gap-2 w-full">
-      <audio ref={audioRef} preload="none" />
-
-      {error && (
-        <div className="text-center text-xs py-1 rounded" style={{ backgroundColor: '#3d1008', color: '#fca5a5' }}>{error}</div>
+    <>
+      <audio ref={audioRef} src={src} preload="metadata"
+        onLoadedMetadata={event => loadMetadata(event.currentTarget)}
+        onDurationChange={event => {
+          if (prepared.current && Number.isFinite(event.currentTarget.duration)) setDuration(event.currentTarget.duration);
+        }}
+        onTimeUpdate={event => {
+          const audio = event.currentTarget;
+          if (!prepared.current || restoring.current || audio.ended) return;
+          setPosition(audio.currentTime);
+          persist(audio);
+        }}
+        onPlay={() => setPlaying(true)}
+        onPlaying={() => { setPlaying(true); setLoading(false); setError(false); }}
+        onPause={event => { setPlaying(false); setLoading(false); persist(event.currentTarget, true); }}
+        onWaiting={event => { if (!event.currentTarget.paused && !event.currentTarget.seeking) setLoading(true); }}
+        onCanPlay={() => { if (prepared.current) setLoading(false); }}
+        onEnded={finish}
+        onError={() => { if (src) { setPlaying(false); setLoading(false); setError(true); } }} />
+      <div className={compact ? "dn-hidden" : "dn-audio-face"}>
+        <AudioMeter audioRef={audioRef} active={playing && !loading && !error && !missing} />
+        <div className="dn-lcd">
+          <div className="dn-lcd-status" role="status"><span>{description}</span><span className="dn-state"><RadioIcon name={stateIcon} size={13} />{stateLabel}</span></div>
+          <h2 tabIndex={-1} id="dn-edition-heading">{recordingDate(file) ? dateLabel.replace(", ", ",\n") : dateLabel}</h2>
+          <div className="dn-clock">
+            <span>{formatClock(position)}</span>
+            {duration > 0 && <small>/ {formatClock(duration)}</small>}
+          </div>
+          <div className="dn-seek-wrap">
+            <div aria-hidden="true" className="dn-seek-graphic">
+              <span className="dn-seek-heard" style={{ flexGrow: duration > 0 ? Math.min(1, position / duration) : 0 }} />
+              <span className="dn-seek-cursor" />
+              <span className="dn-seek-remaining" style={{ flexGrow: duration > 0 ? Math.max(0, 1 - position / duration) : 1 }} />
+            </div>
+          <input className="dn-seek" aria-label="Posição da gravação"
+            aria-valuetext={`${describeTime(position)}${duration > 0 ? ` de ${describeTime(duration)}` : ""}`}
+            type="range" min={0} max={duration} step={1} disabled={disabled}
+            value={duration > 0 ? Math.min(duration, position) : 0}
+            onChange={event => {
+              const audio = audioRef.current;
+              if (!audio) return;
+              audio.currentTime = Number(event.target.value);
+              setPosition(audio.currentTime);
+              persist(audio);
+            }} />
+          </div>
+        </div>
+        {controls()}
+        {invalidCheckpoint ? (
+          <div className="dn-recovery">
+            <p>O ponto anterior está fora da gravação.</p>
+            <button type="button" className="dn-key" onClick={discardInvalidCheckpoint}>Descartar ponto anterior</button>
+          </div>
+        ) : previous > 0 ? (
+          <div className="dn-recovery">
+            <p>Ponto anterior <strong>{formatClock(previous)}</strong></p>
+            <button type="button" className="dn-key" disabled={disabled} onClick={undoRestart}
+              aria-label={`Desfazer reinício e voltar a ${describeTime(previous)}`}><RadioIcon name="rotate-ccw" size={16} /> Desfazer reinício</button>
+          </div>
+        ) : position > 0 && !playing && !missing && !error ? (
+          <div className="dn-recovery">
+            <p>Prefere ouvir do início?</p>
+            <button type="button" className="dn-key" disabled={disabled} onClick={restart}><RadioIcon name="rotate-ccw" size={16} /> Recomeçar</button>
+          </div>
+        ) : null}
+        {recoveryError && <p role="alert" className="dn-notice">{recoveryError}</p>}
+        {missing && <p role="status" className="dn-notice">Escolha outra data no catálogo para ouvir.</p>}
+      </div>
+      <p className="sr-only" role="status">{message}</p>
+      {compactVisible && (
+        <div className="dn-compact" ref={compactRef} aria-label="Player compacto">
+          <div className="dn-compact-meta">
+            <span><RadioIcon name={stateIcon} size={18} /> {recordingLabel(file, true)} · {stateLabel}</span>
+            <span>{formatClock(position)}</span>
+          </div>
+          {controls(true)}
+        </div>
       )}
-
-      <div className="flex items-center gap-3">
-        <span className="text-xs font-mono shrink-0 min-w-[3ch] text-center text-black">{formatDuration(currentTime)}</span>
-        <input
-          type="range"
-          min={0}
-          max={isFinite(duration) ? duration : 0}
-          step={0.1}
-          value={isFinite(currentTime) ? currentTime : 0}
-          onChange={handleSeek}
-          disabled={!src || !isFinite(duration)}
-          className="flex-1 h-2 appearance-none rounded-full cursor-pointer touch-manipulation disabled:cursor-not-allowed"
-          style={{
-            background: `linear-gradient(to right, #b8860b ${isFinite(duration) && duration > 0 ? (currentTime / duration) * 100 : 0}%, #3d2b1f ${isFinite(duration) && duration > 0 ? (currentTime / duration) * 100 : 0}%)`
-          }}
-        />
-        <span className="text-xs font-mono shrink-0 min-w-[3ch] text-right text-black">{formatDuration(duration || 0)}</span>
-      </div>
-
-      <div className="flex items-center justify-center gap-1">
-        <button onClick={onPrev} disabled={!hasPrev} className="w-8 h-8 rounded flex items-center justify-center" style={{ backgroundColor: hasPrev ? '#3d2b1f' : '#2d1b14', border: '1px solid #4a3020', color: hasPrev ? '#b8860b' : '#4a3020' }}>
-          <svg viewBox="0 0 24 24" className="w-4 h-4" fill="currentColor"><path d="M6 6h2v12H6V6zm3.5 6l8.5 6V6l-8.5 6z" /></svg>
-        </button>
-
-        <button onClick={skipBack} disabled={!src} className="w-10 h-8 rounded flex items-center justify-center text-xs font-bold" style={{ backgroundColor: '#2d1b14', border: '1px solid #4a3020', color: src ? '#b8860b' : '#4a3020' }}>
-          <span>-{SKIP_SECONDS}</span>
-        </button>
-
-        <button onClick={togglePlay} disabled={!src} className="w-12 h-12 rounded-full flex items-center justify-center transition-all" style={{ backgroundColor: src ? '#b8860b' : '#2d1b14', border: '3px solid #8b6914', boxShadow: 'inset 0 2px 4px rgba(255,255,255,0.3)' }}>
-          {loading ? <div className="w-6 h-6 border-2 border-amber-700 border-t-amber-500 rounded-full animate-spin" />
-          : playing ? <svg viewBox="0 0 24 24" className="w-6 h-6" fill="currentColor"><path d="M6 4h4v16H6V4zm8 0h4v16h-4V4z" /></svg>
-          : <svg viewBox="0 0 24 24" className="w-6 h-6 ml-0.5 text-amber-900" fill="currentColor"><path d="M8 5v14l11-7L8 5z" /></svg>}
-        </button>
-
-        <button onClick={skipForward} disabled={!src} className="w-10 h-8 rounded flex items-center justify-center text-xs font-bold" style={{ backgroundColor: '#2d1b14', border: '1px solid #4a3020', color: src ? '#b8860b' : '#4a3020' }}>
-          <span>+{SKIP_SECONDS}</span>
-        </button>
-
-        <button onClick={onNext} disabled={!hasNext} className="w-8 h-8 rounded flex items-center justify-center" style={{ backgroundColor: hasNext ? '#3d2b1f' : '#2d1b14', border: '1px solid #4a3020', color: hasNext ? '#b8860b' : '#4a3020' }}>
-          <svg viewBox="0 0 24 24" className="w-4 h-4" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zm8.5 0V6h2v12h-2v-6z" /></svg>
-        </button>
-
-        <button onClick={stop} disabled={!src} className="w-8 h-8 rounded flex items-center justify-center" style={{ backgroundColor: src ? '#3d1008' : '#2d1b14', border: '1px solid #6b2008', color: src ? '#fca5a5' : '#4a3020' }}>
-          <svg viewBox="0 0 24 24" className="w-4 h-4" fill="currentColor"><path d="M6 6h12v12H6V6z" /></svg>
-        </button>
-      </div>
-    </div>
+    </>
   );
-}
+});
+
+export default AudioPlayer;

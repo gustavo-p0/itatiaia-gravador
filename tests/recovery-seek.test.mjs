@@ -1,0 +1,29 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { seekForRecovery } from "../lib/recovery-seek.mjs";
+
+function media() {
+  return Object.assign(new EventTarget(), { duration: 5000, currentTime: 7, seeking: false, error: null });
+}
+
+test("restaurar espera a confirmação da busca", async () => {
+  const audio = media();
+  let restored = false;
+  const pending = seekForRecovery(audio, 4355, new AbortController().signal).then(() => { restored = true; });
+  await Promise.resolve();
+  assert.equal(restored, false);
+  audio.dispatchEvent(new Event("seeked"));
+  await pending;
+  assert.equal(audio.currentTime, 4355);
+});
+
+test("falha de mídia ou troca de gravação cancela a recuperação", async () => {
+  const audio = media();
+  const signal = new AbortController();
+  const failed = seekForRecovery(audio, 4355, signal.signal);
+  audio.dispatchEvent(new Event("error"));
+  await assert.rejects(failed);
+  const switched = seekForRecovery(audio, 1200, signal.signal);
+  signal.abort();
+  await assert.rejects(switched);
+});

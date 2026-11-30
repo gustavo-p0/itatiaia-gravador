@@ -1,201 +1,226 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import AudioPlayer from "@/components/AudioPlayer";
-import FileList, { type FileItem } from "@/components/FileList";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import Advertising from "@/components/Advertising";
+import AudioPlayer, { type AudioPlayerHandle } from "@/components/AudioPlayer";
+import FileList from "@/components/FileList";
 import InfoModal from "@/components/InfoModal";
 import LoadingOverlay from "@/components/LoadingOverlay";
-import { formatFileName } from "@/lib/utils";
+import RadioIcon from "@/components/RadioIcon";
+import { browserStorage, readPosition } from "@/lib/listening-progress.mjs";
+import { groupRecordings, type Recording } from "@/lib/recordings.mjs";
 
-const API_BASE = "";
+interface InstallPrompt extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: string }>;
+}
+
+const selectionKey = "dn_selected_recording";
+const openingDuration = 4800;
 
 export default function HomePage() {
-  const [files, setFiles] = useState<FileItem[]>([]);
-  const [currentFile, setCurrentFile] = useState<FileItem | null>(null);
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [currentSong, setCurrentSong] = useState<{ title: string; artist: string; album: string | null } | null>(null);
-  const [playing, setPlaying] = useState(false);
+  const [files, setFiles] = useState<Recording[]>([]);
+  const [file, setFile] = useState<Recording | null>(null);
+  const [progress, setProgress] = useState<Record<string, { position: number; finished?: boolean }>>({});
+  const [playerStatus, setPlayerStatus] = useState("");
   const [loading, setLoading] = useState(true);
-  const [loadingAudio, setLoadingAudio] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [showPwaPrompt, setShowPwaPrompt] = useState(false);
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
-  const [showContent, setShowContent] = useState(false);
+  const [error, setError] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const [browsing, setBrowsing] = useState(false);
+  const [animationKey, setAnimationKey] = useState(0);
+  const [cycleFinished, setCycleFinished] = useState(false);
+  const [artworkReady, setArtworkReady] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  const player = useRef<AudioPlayerHandle>(null);
+  const [installPrompt, setInstallPrompt] = useState<InstallPrompt | null>(null);
 
   const fetchFiles = useCallback(async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const timeout = setTimeout(() => controller.abort("timeout"), 20_000);
     setLoading(true);
-    setError(null);
+    setError(false);
+
     try {
-      const res = await fetch(`${API_BASE}/api/files`, { cache: 'no-store' });
-      const data = await res.json();
-      if (data.files) {
-        setFiles(data.files);
-      } else if (data.error) {
-        setError(data.error);
-      }
-    } catch (err) {
-      setError("Erro ao carregar arquivos.");
+      const response = await fetch("/api/files", { cache: "no-store", signal: controller.signal });
+      const data = await response.json();
+      if (!response.ok || !Array.isArray(data.files)) throw new Error("Catálogo indisponível");
+      if (controller.signal.aborted) return;
+      const recordings: Recording[] = data.files;
+      const storage = browserStorage();
+      let selected = "";
+      try { selected = storage?.getItem(selectionKey) ?? ""; } catch { /* Default to the latest recording. */ }
+      const savedPoints = Object.fromEntries(recordings.map(({ id }) => {
+        const position = readPosition(storage, id);
+        let finished = false;
+        try { finished = position === 0 && storage?.getItem(`audio_done_${id}`) === "1"; } catch { /* Optional history. */ }
+        return [id, { position, finished }];
+      }));
+
+      setFiles(recordings);
+      setProgress(savedPoints);
+      setFile(current => current
+        ? recordings.find(recording => recording.id === current.id) ?? current
+        : recordings.find(recording => recording.id === selected) ?? groupRecordings(recordings)[0]?.files[0] ?? null);
+    } catch {
+      if (!controller.signal.aborted || controller.signal.reason === "timeout") setError(true);
     } finally {
-      setLoading(false);
+      clearTimeout(timeout);
+      if (request.current === controller && (!controller.signal.aborted || controller.signal.reason === "timeout")) setLoading(false);
     }
   }, []);
 
-  useEffect(() => { fetchFiles(); }, [fetchFiles]);
+  useEffect(() => {
+    void fetchFiles();
+    return () => request.current?.abort();
+  }, [fetchFiles]);
 
   useEffect(() => {
-    const handleBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e);
-      setTimeout(() => setShowPwaPrompt(true), 3000);
+    if (!artworkReady || opened) return;
+    const timer = setTimeout(() => setCycleFinished(true), openingDuration);
+    return () => clearTimeout(timer);
+  }, [artworkReady, opened]);
+
+  useEffect(() => {
+    if (!opened && cycleFinished && !loading && !error) setOpened(true);
+  }, [opened, cycleFinished, loading, error]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    function beforeInstall(event: Event) {
+      event.preventDefault();
+      clearTimeout(timer);
+      timer = setTimeout(() => setInstallPrompt(event as InstallPrompt), 3000);
+    }
+    window.addEventListener("beforeinstallprompt", beforeInstall);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("beforeinstallprompt", beforeInstall);
     };
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-    return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
   }, []);
 
-  // Garante loading mínimo de 1.2s para evitar flicker
-  useEffect(() => {
-    if (!loading) {
-      const timer = setTimeout(() => setShowContent(true), 400);
-      return () => clearTimeout(timer);
-    } else {
-      setShowContent(false);
-    }
-  }, [loading]);
-
-  const handleInstallPwa = () => {
-    if (deferredPrompt) {
-      deferredPrompt.prompt();
-      deferredPrompt.userChoice.then(() => {
-        setShowPwaPrompt(false);
-        setDeferredPrompt(null);
-      });
-    }
-  };
-
-  const fetchAudioUrl = useCallback(async (fileId: string) => {
-    setAudioUrl(`${API_BASE}/api/files/${fileId}/`);
+  const startOpeningTimer = useCallback(() => {
+    setArtworkReady(true);
   }, []);
 
-  useEffect(() => {
-    if (files.length > 0 && !currentFile) setCurrentFile(files[0]);
-  }, [files, currentFile]);
+  function retryOpening() {
+    setArtworkReady(false);
+    setCycleFinished(false);
+    setAnimationKey(key => key + 1);
+    void fetchFiles();
+  }
 
-  useEffect(() => {
-    if (currentFile) fetchAudioUrl(currentFile.id);
-  }, [currentFile, fetchAudioUrl]);
+  function returnToRadio() {
+    setBrowsing(false);
+    requestAnimationFrame(() => {
+      window.scrollTo(0, 0);
+      document.getElementById("dn-edition-heading")?.focus({ preventScroll: true });
+    });
+  }
 
-  const handleFileSelect = useCallback((file: FileItem) => {
-    setCurrentFile(file);
-    setLoadingAudio(true);
-    setAudioUrl(`${API_BASE}/api/files/${file.id}/`);
+  function selectFile(recording: Recording) {
+    // Keep play() inside the gesture so mobile browsers allow the selected audio to start.
+    if (recording.id !== file?.id) player.current?.pauseAndSave();
+    flushSync(() => {
+      if (recording.id !== file?.id) setPlayerStatus("");
+      setFile(recording);
+      setBrowsing(false);
+    });
+    player.current?.playSelected();
+    returnToRadio();
+  }
+
+  function advanceRecording() {
+    const ordered = groupRecordings(files).flatMap(group => group.files);
+    const current = ordered.findIndex(recording => recording.id === file?.id);
+    const next = current >= 0 ? ordered.slice(current + 1).find(recording => recording.size == null || Number(recording.size) !== 0) : undefined;
+    if (!next) return;
+    flushSync(() => {
+      setPlayerStatus("");
+      setFile(next);
+    });
+    player.current?.playSelected();
+  }
+
+  const recordProgress = useCallback((id: string, position: number, finished = false) => {
+    setProgress(current => {
+      const entry = current[id];
+      const minute = (seconds: number) => seconds > 0 ? 1 + Math.floor(seconds / 60) : 0;
+      if (entry && minute(entry.position) === minute(position) && Boolean(entry.finished) === finished) return current;
+      return { ...current, [id]: { position, finished } };
+    });
   }, []);
-  const handlePrev = useCallback(() => {
-    if (!currentFile) return;
-    const idx = files.findIndex(f => f.id === currentFile.id);
-    if (idx > 0) setCurrentFile(files[idx - 1]);
-  }, [currentFile, files]);
-  const handleNext = useCallback(() => {
-    if (!currentFile) return;
-    const idx = files.findIndex(f => f.id === currentFile.id);
-    if (idx < files.length - 1) setCurrentFile(files[idx + 1]);
-  }, [currentFile, files]);
-  const handleEnded = useCallback(() => handleNext(), [handleNext]);
-  const handleClear = useCallback(() => { setAudioUrl(null); setCurrentFile(null); }, []);
-  const currentIndex = currentFile ? files.findIndex(f => f.id === currentFile.id) : -1;
 
-if (loading || !showContent) return <LoadingOverlay />;
+  const missing = Boolean(file && (!files.some(recording => recording.id === file.id) || (file.size != null && Number(file.size) === 0)));
 
-  if (error) return (
-    <div className="min-h-screen flex flex-col items-center justify-center px-4 text-center" style={{ background: 'linear-gradient(180deg, #2d251b 0%, #1a1510 100%)' }}>
-      <div className="w-16 h-16 mb-4 rounded-full flex items-center justify-center border-2 border-red-800" style={{ backgroundColor: '#1a0a05' }}>
-        <svg viewBox="0 0 24 24" className="w-8 h-8 text-red-500" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z" /></svg>
-      </div>
-      <h2 className="text-lg font-bold text-amber-200 mb-2" style={{ fontFamily: 'Georgia, serif' }}>Erro de conexão</h2>
-      <p className="mb-4" style={{ color: '#8b6b3d' }}>{error}</p>
-      <button onClick={fetchFiles} className="px-4 py-2 rounded" style={{ backgroundColor: '#b8860b', color: '#fef3c7' }}>Tentar novamente</button>
-    </div>
-  );
+  useEffect(() => {
+    if (!file || missing) return;
+    try { browserStorage()?.setItem(selectionKey, file.id); } catch { /* Selection still applies today. */ }
+  }, [file, missing]);
 
   return (
-    <div className="min-h-screen flex flex-col" style={{ background: 'linear-gradient(180deg, #3d2b1f 0%, #2d1b14 50%, #1a1209 100%)' }}>
-      <header className="px-4 py-3 border-b-2" style={{ borderColor: '#4a3020', background: 'linear-gradient(180deg, #3d2b1f 0%, #2d1b14 100%)' }}>
-        <div className="max-w-lg mx-auto flex items-center justify-between lg:justify-center">
-          <h1 className="text-lg font-bold italic" style={{ fontFamily: 'Georgia, serif', color: '#d4a84b', textShadow: '0 0 10px rgba(212,168,75,0.5)' }}>Itatiaia - Dona da Noite</h1>
-          <button onClick={fetchFiles} className="p-2 rounded lg:absolute lg:right-4" style={{ color: '#8b6b3d' }} title="Atualizar">
-            <svg viewBox="0 0 24 24" className="w-5 h-5" fill="currentColor"><path d="M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" /></svg>
-          </button>
+    <div className={`dn-page${opened ? "" : " dn-page--opening"}${browsing ? " dn-page--browsing" : ""}`}>
+      <header className="dn-header">
+        <div className="dn-brand">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/dona-da-noite/itatiaia.svg" alt="Itatiaia" width={76} height={18} />
         </div>
+        <div className="dn-title">
+          <p className="dn-inscription"><span className="dn-title-mobile">Ouça quando quiser</span><span className="dn-title-desktop">Acervo de gravações</span></p>
+          <h1>Dona da Noite</h1>
+        </div>
+        {opened && <InfoModal />}
       </header>
 
-      <main className="flex-1 flex flex-col lg:flex-row overflow-hidden">
-        <div className="flex-1 flex flex-col p-4 overflow-y-auto">
-          <div className="flex-1 flex flex-col items-center justify-center">
-            <div className="w-full max-w-sm rounded-lg p-4" style={{ background: 'linear-gradient(180deg, #d1d5db 0%, #9ca3af 50%, #6b7280 100%)', boxShadow: 'inset 0 1px 1px rgba(255,255,255,0.5), 0 4px 8px rgba(0,0,0,0.4), inset 0 0 20px rgba(0,0,0,0.1)' }}>
-              <div className="relative">
-                <div className="rounded-2xl p-6 mb-4" style={{ background: 'linear-gradient(180deg, #2d251b 0%, #1a1510 100%)', boxShadow: 'inset 0 0 40px rgba(0,0,0,0.8)', position: 'relative' }}>
-                  <div className="flex justify-center mb-4">
-                    <div className="relative w-24 h-24">
-                      <div className="absolute inset-0 rounded-full disc-grooves animate-spin" style={{ animationDuration: playing ? '3s' : '20s', animationPlayState: playing ? 'running' : 'paused' }} />
-                      <div className="absolute inset-[26%] rounded-full disc-center animate-spin" style={{ animationDuration: playing ? '3s' : '20s', animationPlayState: playing ? 'running' : 'paused' }} />
-                      <div className="absolute inset-0 rounded-full flex items-center justify-center">
-                        <div className="w-3 h-3 rounded-full bg-amber-900 border-2 border-amber-700" />
-                      </div>
-                    </div>
-                  </div>
-                  <h2 className="text-center italic font-bold mb-1" style={{ color: '#d4a84b', fontFamily: 'Georgia, serif' }}>
-                    {currentFile ? formatFileName(currentFile.name) : "Nenhuma faixa"}
-                  </h2>
-                  <p className="text-center text-sm" style={{ color: '#8b6b3d' }}>Rádio Itatiaia FM</p>
-                </div>
-                <div className="rounded p-3" style={{ background: 'linear-gradient(135deg, #fef3c7 0%, #d4a84b 100%)', boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.5), 0 2px 4px rgba(0,0,0,0.3)', border: '1px solid #a07020' }}>
-                  <AudioPlayer src={audioUrl} fileId={currentFile?.id} onPrev={handlePrev} onNext={handleNext} hasPrev={currentIndex > 0} hasNext={currentIndex < files.length - 1} onEnded={handleEnded} onClear={handleClear} onSongRecognized={setCurrentSong} loadingAudio={loadingAudio} onAudioReady={() => setLoadingAudio(false)} onLoadingStart={() => setLoadingAudio(true)} onPlayingChange={setPlaying} />
-</div>
-               </div>
-              <div className="mt-4">
-                <InfoModal />
-              </div>
-              <details className="text-xs mt-4 text-center w-full max-w-sm mx-auto" style={{ color: '#4a3020' }}>
-                <summary className="cursor-pointer hover:underline">Aviso legal e titularidade</summary>
-                <div className="text-left mt-2 p-3 rounded" style={{ background: '#fef3c7' }}>
-                  <p className="mb-2" style={{ color: '#5a4020' }}>Este aplicativo é um projeto independente e não oficial, criado por terceiros, sem vínculo societário, afiliação, endosso, patrocínio ou autorização da Rádio Itatiaia, Rede Itasat ou do programa Dona da Noite.</p>
-                  <p className="mb-2" style={{ color: '#5a4020' }}>Não há intenção de concorrer com os canais oficiais, streaming ou qualquer outro meio do titular.</p>
-                  <p className="mb-2" style={{ color: '#5a4020' }}>As expressões "Dona da Noite", "Itatiaia", logotipos e demais conteúdos são de titularidade de terceiros.</p>
-                  <p style={{ color: '#5a4020' }}>As informações têm caráter meramente informativo.</p>
-                </div>
-              </details>
+      {!opened ? (
+        <LoadingOverlay animationKey={animationKey} onArtworkReady={startOpeningTimer}
+          error={error && cycleFinished} onRetry={retryOpening} />
+      ) : (
+        <>
+          <main className="dn-cabinet">
+            <div className="dn-left">
+              {file && (
+                <section className="dn-radio" aria-label="Rádio">
+                  <AudioPlayer key={`${file.id}-${missing}`} ref={player} file={file} missing={missing} compact={browsing}
+                    onStatus={setPlayerStatus} onProgress={recordProgress} onEnded={advanceRecording} />
+                  <div className="dn-radio-ad"><Advertising /></div>
+                </section>
+              )}
+              <a className="dn-contact" href="https://wa.me/5531999967074?text=Ola%20Gut,%20ola%20Tinelao!"
+                target="_blank" rel="noopener noreferrer">
+                <span><small><RadioIcon name="whatsapp" size={15} /> Recado via WhatsApp</small><strong>Gut e Tinelão</strong></span>
+                <span aria-hidden="true"><RadioIcon name="arrow-up-right" size={23} /></span>
+              </a>
             </div>
-          </div>
-        </div>
-        <aside className="w-full lg:w-72 border-t lg:border-t-0 lg:border-l" style={{ borderColor: '#4a3020', background: 'linear-gradient(180deg, #2d1b14 0%, #1a0f08 100%)' }}>
-          <div className="p-3 border-b" style={{ borderColor: '#3d2515' }}>
-            <h3 className="text-xs uppercase tracking-widest" style={{ color: '#8b6b3d', fontFamily: 'sans-serif' }}>Gravações ({files.length})</h3>
-          </div>
-          <div className="p-2">
-            <FileList files={files} currentFileId={currentFile?.id} onSelect={handleFileSelect} />
-          </div>
-        </aside>
-      </main>
 
-      {showPwaPrompt && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 w-auto max-w-xs p-3 rounded-lg shadow-lg z-50" style={{ background: 'linear-gradient(180deg, #3d2b1f 0%, #2d1b14 100%)', border: '1px solid #4a3020' }}>
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded flex items-center justify-center shrink-0" style={{ background: 'linear-gradient(135deg, #cd9b32 0%, #a07020 100%)' }}>
-              <svg viewBox="0 0 24 24" className="w-4 h-4 text-amber-100" fill="currentColor"><path d="M17 1H7c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-2-2-2zm-5 16H7v-2h5v2zm5-4H7v-2h10v2z" /></svg>
+            <div className="dn-right">
+              {loading && <p role="status" className="dn-notice">Atualizando gravações…</p>}
+              {error && (
+                <div role="alert" className="dn-notice">
+                  <p>Não foi possível atualizar as gravações.</p>
+                  <button type="button" className="dn-key" onClick={fetchFiles}>Tentar novamente</button>
+                </div>
+              )}
+              <FileList files={files} currentFileId={file?.id} progress={progress} playerStatus={playerStatus}
+                browsing={browsing} onBrowseChange={setBrowsing} onSelect={selectFile} onReturnToRadio={returnToRadio}
+                onRefresh={fetchFiles} />
             </div>
-            <p className="text-sm text-amber-200 flex-1">Instalar app para ter acesso fácil</p>
-            <button onClick={handleInstallPwa} className="px-2 py-1 rounded text-xs font-medium" style={{ backgroundColor: '#b8860b', color: '#fef3c7' }}>Instalar</button>
-            <button onClick={() => setShowPwaPrompt(false)} className="p-1 rounded" style={{ color: '#8b6b3d' }}>
-              <svg viewBox="0 0 24 24" className="w-4 h-4" fill="currentColor"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" /></svg>
-            </button>
-          </div>
-        </div>
+          </main>
+
+          <footer className="dn-footer">Aplicativo independente. As gravações são de autoria do programa.</footer>
+          {installPrompt && (
+            <aside className="dn-install" aria-label="Instalar aplicativo">
+              <p>Instale o app para ter acesso fácil.</p>
+              <button type="button" className="dn-key" onClick={async () => {
+                try { await installPrompt.prompt(); await installPrompt.userChoice; } finally { setInstallPrompt(null); }
+              }}>Instalar</button>
+              <button type="button" className="dn-key" onClick={() => setInstallPrompt(null)} aria-label="Dispensar instalação">×</button>
+            </aside>
+          )}
+        </>
       )}
-
-      <footer className="p-4 text-center" style={{ borderColor: '#4a3020' }}>
-        <p className="text-xs" style={{ color: '#5a4030' }}>
-          App independente. Sem vínculo com Rede Itasat ou Rádio Itatiaia. As gravações são de autoria do programa.
-        </p>
-      </footer>
     </div>
   );
 }
