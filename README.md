@@ -58,15 +58,7 @@ Adicione 3 secrets:
 | `GDRIVE_CLIENT_SECRET` | o valor de `client_secret` |
 | `GDRIVE_TOKEN` | o JSON inteiro do `token` (com as chaves `{}`) |
 
-### 5. Fazer o push
-
-```bash
-git add .
-git commit -m "setup gravador itatiaia"
-git push
-```
-
-### 6. Testar manualmente
+### 5. Testar manualmente
 
 No GitHub, vá em **Actions → Gravar Rádio Itatiaia → Run workflow**.
 
