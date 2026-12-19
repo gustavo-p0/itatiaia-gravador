@@ -8,6 +8,9 @@ export type SleepTimerState = {
 
 export interface SleepTimer {
   getSnapshot(): SleepTimerState;
+  getDeadline(): number | null;
+  mediaEndMs(position: number, duration: number, rate?: number): number | null;
+  endOfClip(): void;
   subscribe(listener: () => void): () => void;
   restore(sessionStorage?: Pick<Storage, "getItem" | "setItem" | "removeItem">): void;
   start(minutes: number): boolean;

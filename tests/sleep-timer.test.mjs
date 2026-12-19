@@ -214,3 +214,41 @@ test("um timer já expirado não é rearmado por uma segunda restauração", () 
     assert.equal(pauses(), 1);
   } finally { timer.dispose(); }
 });
+
+test("o fim do áudio acompanha o prazo absoluto ao buscar, pausar e trocar de gravação", () => {
+  const { timer, advance } = setup();
+  try {
+    assert.equal(timer.mediaEndMs(120, 1200), null);
+    timer.start(5);
+    assert.equal(timer.mediaEndMs(120, 1200), 420000);
+    advance(60500);
+    assert.equal(timer.mediaEndMs(120, 1200), 359500);
+    assert.equal(timer.mediaEndMs(15, 1200), 254500);
+    assert.equal(timer.mediaEndMs(15, 1200, 2), 494000);
+    assert.equal(timer.mediaEndMs(15, 200), null);
+    assert.equal(timer.mediaEndMs(0, 1200), 239500);
+    timer.cancel();
+    assert.equal(timer.mediaEndMs(0, 1200), null);
+  } finally { timer.dispose(); }
+});
+
+test("fim físico do trecho trava o avanço uma só vez e respeita o cancelamento", () => {
+  const { timer, advance, pauses } = setup();
+  const storage = createStorage();
+  try {
+    timer.restore(storage);
+    timer.start(1);
+    timer.cancel();
+    timer.endOfClip();
+    assert.equal(pauses(), 0);
+    timer.start(1);
+    advance(59980);
+    timer.endOfClip();
+    timer.endOfClip();
+    assert.equal(timer.check(), true);
+    assert.equal(pauses(), 1);
+    assert.equal(storage.getItem(SLEEP_TIMER_STORAGE_KEY), "159980");
+    timer.clearExpired();
+    assert.equal(timer.check(), false);
+  } finally { timer.dispose(); }
+});
