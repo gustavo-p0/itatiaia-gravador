@@ -419,3 +419,34 @@ body {
   .dn-meter i { --level: 1 !important; }
   .dn-ad-timer-fill { animation-timing-function: steps(15, end); }
 }
+
+/* Sleep timer shares the radio's controls and LCD typography. */
+.dn-timer-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  font-size: 14px;
+}
+.dn-timer-button[data-active="true"] { border-color: var(--dn-lcd); color: var(--dn-lcd); }
+.dn-timer-button strong, .dn-timer-current strong { font-variant-numeric: tabular-nums; }
+.dn-compact .dn-timer-button { margin-top: 8px; }
+.dn-timer-dialog { width: min(calc(100% - 32px), 420px); }
+.dn-timer-dialog h2 { font-size: 21px; }
+.dn-timer-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.dn-timer-presets button { padding-inline: 4px; }
+.dn-timer-current { display: grid; gap: 8px; border: 2px solid var(--dn-edge); padding: 12px; }
+.dn-timer-current strong { font: 400 32px/1 var(--font-pixel), monospace; color: var(--dn-lcd); }
+.dn-timer-custom { display: grid; gap: 6px; margin-top: 8px; }
+.dn-timer-custom > div { display: flex; gap: 8px; }
+.dn-timer-custom input {
+  min-width: 0;
+  width: 100%;
+  padding: 8px;
+  border: 2px solid var(--dn-edge-light);
+  background: var(--dn-panel);
+  color: var(--dn-text);
+  font-size: 16px;
+}
+.dn-timer-custom button { flex: none; }

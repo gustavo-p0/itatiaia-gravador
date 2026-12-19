@@ -10,6 +10,7 @@ import LoadingOverlay from "@/components/LoadingOverlay";
 import RadioIcon from "@/components/RadioIcon";
 import { browserStorage, readPosition } from "@/lib/listening-progress.mjs";
 import { groupRecordings, type Recording } from "@/lib/recordings.mjs";
+import { createSleepTimer } from "@/lib/sleep-timer.mjs";
 
 interface InstallPrompt extends Event {
   prompt(): Promise<void>;
@@ -33,7 +34,23 @@ export default function HomePage() {
   const [artworkReady, setArtworkReady] = useState(false);
   const request = useRef<AbortController | null>(null);
   const player = useRef<AudioPlayerHandle>(null);
+  const [sleepTimer] = useState(() => createSleepTimer({
+    onExpire: () => player.current?.pauseAndSave(),
+  }));
   const [installPrompt, setInstallPrompt] = useState<InstallPrompt | null>(null);
+
+  useEffect(() => {
+    const check = () => { sleepTimer.check(); };
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pageshow", check);
+    window.addEventListener("focus", check);
+    return () => {
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("pageshow", check);
+      window.removeEventListener("focus", check);
+      sleepTimer.dispose();
+    };
+  }, [sleepTimer]);
 
   const fetchFiles = useCallback(async () => {
     request.current?.abort();
@@ -138,15 +155,16 @@ export default function HomePage() {
   }
 
   function advanceRecording() {
+    if (sleepTimer.check()) return;
     const ordered = groupRecordings(files).flatMap(group => group.files);
     const current = ordered.findIndex(recording => recording.id === file?.id);
     const next = current >= 0 ? ordered.slice(current + 1).find(recording => recording.size == null || Number(recording.size) !== 0) : undefined;
-    if (!next) return;
+    if (!next) { sleepTimer.cancel(); return; }
     flushSync(() => {
       setPlayerStatus("");
       setFile(next);
     });
-    player.current?.playSelected();
+    player.current?.playSelected(false);
   }
 
   const recordProgress = useCallback((id: string, position: number, finished = false) => {
@@ -189,7 +207,8 @@ export default function HomePage() {
               {file && (
                 <section className="dn-radio" aria-label="Rádio">
                   <AudioPlayer key={`${file.id}-${missing}`} ref={player} file={file} missing={missing} compact={browsing}
-                    onReturnToRadio={returnToRadio} onStatus={setPlayerStatus} onProgress={recordProgress} onEnded={advanceRecording} />
+                    onReturnToRadio={returnToRadio} onStatus={setPlayerStatus} onProgress={recordProgress} onEnded={advanceRecording}
+                    sleepTimer={sleepTimer} />
                   <div className="dn-radio-ad"><Advertising /></div>
                 </section>
               )}
