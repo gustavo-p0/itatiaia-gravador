@@ -1,4 +1,5 @@
 export const MAX_TIMER_MINUTES: number;
+export const SLEEP_TIMER_STORAGE_KEY: string;
 
 export type SleepTimerState = {
   status: "inactive" | "running" | "expired";
@@ -8,6 +9,7 @@ export type SleepTimerState = {
 export interface SleepTimer {
   getSnapshot(): SleepTimerState;
   subscribe(listener: () => void): () => void;
+  restore(sessionStorage?: Pick<Storage, "getItem" | "setItem" | "removeItem">): void;
   start(minutes: number): boolean;
   cancel(): void;
   check(): boolean;

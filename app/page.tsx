@@ -40,14 +40,20 @@ export default function HomePage() {
   const [installPrompt, setInstallPrompt] = useState<InstallPrompt | null>(null);
 
   useEffect(() => {
+    // Restore before the opening screen can mount and autoplay the player.
+    let storage: Storage | undefined;
+    try { storage = window.sessionStorage; } catch { /* Optional storage. */ }
+    sleepTimer.restore(storage);
     const check = () => { sleepTimer.check(); };
     document.addEventListener("visibilitychange", check);
     window.addEventListener("pageshow", check);
     window.addEventListener("focus", check);
+    window.addEventListener("online", check);
     return () => {
       document.removeEventListener("visibilitychange", check);
       window.removeEventListener("pageshow", check);
       window.removeEventListener("focus", check);
+      window.removeEventListener("online", check);
       sleepTimer.dispose();
     };
   }, [sleepTimer]);
