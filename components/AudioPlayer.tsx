@@ -11,6 +11,18 @@ import { recordingDate, recordingLabel, type Recording } from "@/lib/recordings.
 import { seekForRecovery } from "@/lib/recovery-seek.mjs";
 import { describeTime, formatClock, formatListeningPoint } from "@/lib/utils";
 
+// Experimental API supported by some browsers (including recent WebKit versions).
+type PlaybackAudioSession = EventTarget & { type: string; state?: string };
+function getAudioSession() {
+  return (navigator as Navigator & { audioSession?: PlaybackAudioSession }).audioSession;
+}
+function declarePlaybackSession() {
+  try {
+    const session = getAudioSession();
+    if (session && session.type !== "playback") session.type = "playback";
+  } catch { /* Media playback must not depend on optional platform APIs. */ }
+}
+
 interface AudioPlayerProps {
   file: Recording;
   missing: boolean;
@@ -165,6 +177,9 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
   const syncPlaying = useCallback((audio: HTMLAudioElement) => {
     const isPlaying = !audio.paused && !audio.ended && !audio.error;
     setPlaying(isPlaying);
+    try {
+      if ("mediaSession" in navigator) navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
+    } catch { /* The audio element stays authoritative. */ }
     return isPlaying;
   }, []);
 
@@ -176,6 +191,7 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
     }
     autoPlayPending.current = false;
     const request = ++playRequest.current;
+    declarePlaybackSession();
     const playback = audio.play();
     syncPlaying(audio);
     void playback.then(() => {
@@ -189,29 +205,89 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
     if (navigator.userActivation?.isActive ?? true) meterRef.current?.prepare();
   }, [sleepTimer, syncPlaying]);
 
+  const pauseAndSave = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    autoPlayPending.current = false;
+    playRequest.current++;
+    audio.pause();
+    syncPlaying(audio);
+    if (prepared.current) setPosition(audio.currentTime);
+    persist(audio, true);
+  }, [persist, syncPlaying]);
+
   useImperativeHandle(ref, () => ({
     playSelected(manual = true) {
       const audio = audioRef.current;
       if (src && audio && audio.paused && !audio.error) play(audio, manual);
     },
-    pauseAndSave() {
-      const audio = audioRef.current;
-      if (!audio) return;
-      autoPlayPending.current = false;
-      playRequest.current++;
-      audio.pause();
-      syncPlaying(audio);
-      if (prepared.current) setPosition(audio.currentTime);
+    pauseAndSave,
+  }), [pauseAndSave, play, src]);
+
+  useEffect(() => {
+    if (!src) return;
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    // Explicit OS media actions are distinct from automatic resumption.
+    // A deadline that expired during a system interruption cannot resume autoplay.
+    const session = "mediaSession" in navigator ? navigator.mediaSession : undefined;
+    const registered: MediaSessionAction[] = [];
+    if (session) {
+      if (typeof MediaMetadata !== "undefined") {
+        try {
+          session.metadata = new MediaMetadata({
+            title: "Dona da Noite",
+            artist: "Rádio Itatiaia",
+            album: dateLabel,
+          });
+        } catch { /* Metadata is optional. */ }
+      }
+      const actions: [MediaSessionAction, MediaSessionActionHandler][] = [
+        ["play", () => { if (!audio.error && !restoring.current) play(audio, true); }],
+        ["pause", pauseAndSave],
+        ["stop", pauseAndSave],
+      ];
+      for (const [action, handler] of actions) {
+        try { session.setActionHandler(action, handler); registered.push(action); } catch { /* Unsupported action. */ }
+      }
+    }
+
+    const reconcile = () => {
+      if (sleepTimer.check() && !audio.paused) pauseAndSave();
+      else syncPlaying(audio);
+    };
+    let audioSession: PlaybackAudioSession | undefined;
+    try {
+      audioSession = getAudioSession();
+      audioSession?.addEventListener("statechange", reconcile);
+    } catch { /* Optional API. */ }
+    // When the web process resumes, re-check immediately and persist the real position.
+    const onVisibility = () => {
+      reconcile();
       persist(audio, true);
-    },
-  }), [persist, play, src, syncPlaying]);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pageshow", onVisibility);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pageshow", onVisibility);
+      try { audioSession?.removeEventListener("statechange", reconcile); } catch { /* Optional API. */ }
+      if (session) {
+        for (const action of registered) {
+          try { session.setActionHandler(action, null); } catch { /* Unsupported action. */ }
+        }
+        try { session.metadata = null; session.playbackState = "none"; } catch { /* Optional API. */ }
+      }
+    };
+  }, [src, dateLabel, sleepTimer, pauseAndSave, play, syncPlaying, persist]);
 
   function togglePlay() {
     const audio = audioRef.current;
     if (!audio) return;
     if (!audio.paused && !audio.ended) {
-      audio.pause();
-      syncPlaying(audio);
+      pauseAndSave();
     } else if (!disabled) play(audio, true);
   }
 
@@ -375,11 +451,18 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
           if (syncPlaying(audio)) { setLoading(false); setError(false); }
         }}
         onPause={event => {
+          sleepTimer.check();
           if (!syncPlaying(event.currentTarget)) setLoading(!prepared.current && !event.currentTarget.error);
           persist(event.currentTarget, true);
         }}
-        onWaiting={event => { if (!event.currentTarget.paused && !event.currentTarget.seeking) setLoading(true); }}
-        onCanPlay={() => { if (prepared.current) setLoading(false); }}
+        onWaiting={event => {
+          if (sleepTimer.check()) pauseAndSave();
+          else if (!event.currentTarget.paused && !event.currentTarget.seeking) setLoading(true);
+        }}
+        onCanPlay={() => {
+          if (sleepTimer.check()) pauseAndSave();
+          if (prepared.current) setLoading(false);
+        }}
         onEnded={finish}
         onError={() => { if (src) { setPlaying(false); setLoading(false); setError(true); } }} />
       <div className={compact ? "dn-hidden" : "dn-audio-face"}>

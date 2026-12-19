@@ -1,9 +1,9 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { createSleepTimer, MAX_TIMER_MINUTES } from "../lib/sleep-timer.mjs";
+import { createSleepTimer, MAX_TIMER_MINUTES, SLEEP_TIMER_STORAGE_KEY } from "../lib/sleep-timer.mjs";
 
-function setup() {
-  let now = 100_000;
+function setup(startTime = 100_000) {
+  let now = startTime;
   let pauses = 0;
   const timer = createSleepTimer({
     now: () => now,
@@ -18,7 +18,7 @@ function setup() {
 }
 
 test("contagem decrescente e pausa exatamente uma vez no prazo", () => {
-  mock.timers.enable({ apis: ["setInterval"] });
+  mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   try {
     const { timer, advance, state, pauses } = setup();
     assert.equal(timer.start(1), true);
@@ -95,7 +95,7 @@ test("durações inválidas não alteram um timer ativo", () => {
 });
 
 test("dispose elimina callbacks pendentes sem disparar a pausa", () => {
-  mock.timers.enable({ apis: ["setInterval"] });
+  mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   try {
     const { timer, advance, pauses } = setup();
     timer.start(1);
@@ -122,5 +122,95 @@ test("notifica somente mudanças efetivas do contador e permite cancelar a inscr
     advance(1000);
     timer.check();
     assert.equal(notifications, 2);
+  } finally { timer.dispose(); }
+});
+
+function createStorage() {
+  const data = new Map();
+  return {
+    getItem(key) { return data.get(key) ?? null; },
+    setItem(key, value) { data.set(key, value); },
+    removeItem(key) { data.delete(key); },
+  };
+}
+
+test("a recarga conserva o prazo absoluto do timer", () => {
+  const storage = createStorage();
+  const first = setup();
+  const second = setup(130_000);
+  try {
+    first.timer.restore(storage);
+    first.timer.start(2);
+    assert.equal(storage.getItem(SLEEP_TIMER_STORAGE_KEY), "220000");
+    first.timer.dispose();
+    second.timer.restore(storage);
+    assert.deepEqual(second.state(), { status: "running", remainingSeconds: 90 });
+    second.advance(90_000);
+    assert.equal(second.timer.check(), true);
+    assert.equal(second.pauses(), 1);
+    assert.equal(storage.getItem(SLEEP_TIMER_STORAGE_KEY), "220000");
+  } finally { first.timer.dispose(); second.timer.dispose(); }
+});
+
+test("uma recarga depois do prazo não permite reinício automático", () => {
+  const storage = createStorage();
+  storage.setItem(SLEEP_TIMER_STORAGE_KEY, "90000");
+  const { timer, state, pauses } = setup();
+  try {
+    timer.restore(storage);
+    assert.equal(timer.check(), true);
+    assert.equal(state().status, "expired");
+    assert.equal(pauses(), 1);
+    timer.clearExpired();
+    assert.equal(timer.check(), false);
+    assert.equal(storage.getItem(SLEEP_TIMER_STORAGE_KEY), null);
+  } finally { timer.dispose(); }
+});
+
+test("cancelamento remove o prazo persistido", () => {
+  const storage = createStorage();
+  const { timer } = setup();
+  const reopened = setup(160_000);
+  try {
+    timer.restore(storage);
+    timer.start(1);
+    timer.cancel();
+    timer.dispose();
+    reopened.timer.restore(storage);
+    assert.equal(reopened.state().status, "inactive");
+    assert.equal(reopened.pauses(), 0);
+  } finally { timer.dispose(); reopened.timer.dispose(); }
+});
+
+test("corrupção ou bloqueio do armazenamento não impede a escuta", () => {
+  const storage = createStorage();
+  storage.setItem(SLEEP_TIMER_STORAGE_KEY, "invalid");
+  const { timer, state } = setup();
+  try {
+    timer.restore(storage);
+    assert.equal(state().status, "inactive");
+    assert.equal(storage.getItem(SLEEP_TIMER_STORAGE_KEY), null);
+    const blocked = {
+      getItem() { throw new Error("blocked"); },
+      setItem() { throw new Error("blocked"); },
+      removeItem() { throw new Error("blocked"); },
+    };
+    timer.restore(blocked);
+    assert.equal(timer.start(1), true);
+    assert.equal(state().remainingSeconds, 60);
+    timer.cancel();
+    assert.equal(state().status, "inactive");
+  } finally { timer.dispose(); }
+});
+
+test("um timer já expirado não é rearmado por uma segunda restauração", () => {
+  const storage = createStorage();
+  storage.setItem(SLEEP_TIMER_STORAGE_KEY, "90000");
+  const { timer, pauses } = setup();
+  try {
+    timer.restore(storage);
+    timer.restore(storage);
+    assert.equal(timer.check(), true);
+    assert.equal(pauses(), 1);
   } finally { timer.dispose(); }
 });

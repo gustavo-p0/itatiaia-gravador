@@ -56,6 +56,12 @@ export default function SleepTimerDialog({ dialogRef, timer, state }: SleepTimer
             <button type="submit" className="dn-key dn-primary">{state.status === "running" ? "Alterar" : "Iniciar"}</button>
           </div>
         </form>
+        <details className="dn-timer-help">
+          <summary>Uso com a tela bloqueada no iPhone</summary>
+          <p>O iOS pode suspender o timer do navegador. Para garantir a pausa mesmo assim, use o timer do sistema: no app Relógio, abra Temporizadores, escolha a duração e selecione “Parar Reprodução” em “Ao Terminar”. Depois, inicie o temporizador.</p>
+          <p>O timer do iPhone é independente: se alterar ou cancelar o timer aqui, ajuste também o do Relógio.</p>
+          <a href="https://support.apple.com/pt-br/guide/iphone/iph8241d6b2a/ios" target="_blank" rel="noopener noreferrer">Orientações da Apple</a>
+        </details>
       </section>
     </dialog>
   );
