@@ -451,12 +451,3 @@ body {
 }
 .dn-timer-custom button { flex: none; }
 
-.dn-timer-help {
-  border-top: 1px solid var(--dn-edge);
-  padding-top: 12px;
-  font-size: 14px;
-  color: var(--dn-muted);
-}
-.dn-timer-help summary { cursor: pointer; font-weight: 600; color: var(--dn-text); }
-.dn-timer-help p { margin-top: 8px; }
-.dn-timer-help a { display: inline-block; text-decoration: underline; margin-top: 8px; color: var(--dn-focus); }
