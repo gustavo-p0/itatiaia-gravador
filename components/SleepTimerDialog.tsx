@@ -5,18 +5,15 @@ import RadioIcon from "@/components/RadioIcon";
 import { MAX_TIMER_MINUTES, type SleepTimer, type SleepTimerState } from "@/lib/sleep-timer.mjs";
 import { formatClock } from "@/lib/utils";
 
-export const timerNotice = "Nesta gravação, a pausa pode atrasar com a tela bloqueada.";
-
 const presets = [5, 10, 15, 20, 30, 45, 60, 90, 120];
 
 interface SleepTimerDialogProps {
   dialogRef: RefObject<HTMLDialogElement | null>;
   timer: SleepTimer;
   state: SleepTimerState;
-  limitedUnavailable: boolean;
 }
 
-export default function SleepTimerDialog({ dialogRef, timer, state, limitedUnavailable }: SleepTimerDialogProps) {
+export default function SleepTimerDialog({ dialogRef, timer, state }: SleepTimerDialogProps) {
   const [minutes, setMinutes] = useState("30");
 
   function start(value: number) {
@@ -34,18 +31,15 @@ export default function SleepTimerDialog({ dialogRef, timer, state, limitedUnava
       <section>
         {state.status === "running" && (
           <div className="dn-timer-current">
-            <span>Pausa em</span>
-            <strong role="timer">{formatClock(state.remainingSeconds)}</strong>
+            <span>Tempo restante</span>
+            <strong>{formatClock(state.remainingSeconds)}</strong>
             <button type="button" className="dn-key" onClick={() => {
               timer.cancel();
               dialogRef.current?.close();
             }}>Cancelar timer</button>
           </div>
         )}
-        {state.status === "running" && limitedUnavailable && (
-          <p>{timerNotice}</p>
-        )}
-        <p>{state.status === "running" ? "Alterar tempo a partir de agora" : "Pausar a reprodução em"}</p>
+        <p>Pause a reprodução automaticamente após o tempo escolhido.</p>
         <div className="dn-timer-presets">
           {presets.map(value => (
             <button type="button" className="dn-key" key={value} onClick={() => start(value)}>{value} min</button>

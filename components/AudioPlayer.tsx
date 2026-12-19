@@ -1,14 +1,14 @@
 "use client";
 
-import { forwardRef, useCallback, useEffect, useEffectEvent, useImperativeHandle, useRef, useState, useSyncExternalStore } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from "react";
 import AudioMeter, { type AudioMeterHandle } from "@/components/AudioMeter";
 import SkipButton from "@/components/SkipButton";
 import RadioIcon from "@/components/RadioIcon";
-import SleepTimerDialog, { timerNotice } from "@/components/SleepTimerDialog";
+import SleepTimerDialog from "@/components/SleepTimerDialog";
 import type { SleepTimer } from "@/lib/sleep-timer.mjs";
 import { browserStorage, checkpoint, discardCheckpoint, finishRecovery, readCheckpoint, readPosition, savePosition } from "@/lib/listening-progress.mjs";
 import { recordingDate, recordingLabel, type Recording } from "@/lib/recordings.mjs";
-import { seekForRecovery, waitForMetadata } from "@/lib/recovery-seek.mjs";
+import { seekForRecovery } from "@/lib/recovery-seek.mjs";
 import { describeTime, formatClock, formatListeningPoint } from "@/lib/utils";
 
 // Experimental API supported by some browsers (including recent WebKit versions).
@@ -55,17 +55,9 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
   const restoring = useRef<AbortController | null>(null);
   const prepared = useRef(false);
   const autoPlayPending = useRef(true);
-  const fullDuration = useRef(0);
-  const streamEnd = useRef<number | null>(null);
-  const pendingPosition = useRef<number | null>(null);
-  const wantsPlayback = useRef(false);
-  const [timerOnly, setTimerOnly] = useState(false);
   const playRequest = useRef(0);
   const lastSaved = useRef<number | null>(null);
   const [position, setPosition] = useState(() => readPosition(browserStorage(), id));
-  const dragging = useRef(false);
-  const [preview, setPreview] = useState<number | null>(null);
-  const displayPosition = preview ?? position;
   const [previous, setPrevious] = useState(() => readCheckpoint(browserStorage(), id));
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -79,8 +71,7 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
 
   const description = missing ? "Esta gravação não está disponível." : error ? "Falha ao carregar. Tente de novo."
     : loading ? "Carregando gravação…" : playing ? "Reprodução em andamento"
-    : timerState.status === "expired" ? "Tempo encerrado. Reprodução pausada."
-    : position > 0 ? "Progresso salvo neste dispositivo" : "Toque em Ouvir para começar.";
+    : position > 0 ? "Progresso salvo neste computador" : "Toque em Ouvir para começar.";
   const action = playing ? "Pausar" : position > 0 ? "Continuar" : "Ouvir";
   const status = missing ? "Indisponível" : error ? "Erro ao carregar" : loading ? "Carregando"
     : playing ? "Reproduzindo" : position > 0 ? `Pausada · Continuar de ${formatListeningPoint(position)}` : "Pronta para ouvir";
@@ -90,7 +81,7 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
   const stateIcon = missing || error ? "circle-alert" : loading ? "loader-circle" : playing ? "audio-lines" : position ? "pause" : "play";
   const stateLabel = missing ? "Indisponível" : error ? "Erro" : loading ? "Carregando" : playing ? "Reproduzindo" : position ? "Pausada" : "Pronta";
   const invalidCheckpoint = duration > 0 && previous >= duration;
-  const canUndo = previous > 0 && !invalidCheckpoint && !disabled;
+  const canUndo = previous > 0 && duration > 0 && !invalidCheckpoint && !missing && !error && !recovering;
   const dateLabel = recordingLabel(file);
 
   useEffect(() => { onStatus(status); }, [onStatus, status]);
@@ -149,20 +140,11 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
   }, [compactVisible]);
 
   function loadMetadata(audio: HTMLAudioElement) {
-    if (audio.readyState < 1 || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-    if (streamEnd.current === null) {
-      fullDuration.current = audio.duration;
-      setDuration(audio.duration);
-    }
+    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    setDuration(audio.duration);
     if (prepared.current) return;
-    const switching = pendingPosition.current !== null;
-    const saved = pendingPosition.current ?? readPosition(browserStorage(), id);
-    if (switching && saved >= audio.duration && streamEnd.current !== null) {
-      fallback(audio);
-      return;
-    }
-    pendingPosition.current = null;
-    const start = switching ? Math.min(saved, audio.duration) : (saved < audio.duration ? saved : 0);
+    const saved = readPosition(browserStorage(), id);
+    const start = saved < audio.duration ? saved : 0;
     lastSaved.current = Math.floor(start);
     if (start > 0) {
       try { audio.currentTime = start; } catch {
@@ -177,7 +159,7 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
     }
     prepared.current = true;
     setPosition(start);
-    if (autoPlayPending.current || (!switching && !audio.paused && sleepTimer.getDeadline() !== null)) play(audio);
+    if (autoPlayPending.current) play(audio);
   }
 
   function retry() {
@@ -185,7 +167,7 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
     if (!audio || !src) return;
     setError(false);
     setLoading(true);
-    if (streamEnd.current === null) setDuration(0);
+    setDuration(0);
     prepared.current = false;
     audio.load();
     syncPlaying(audio);
@@ -201,34 +183,12 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
     return isPlaying;
   }, []);
 
-  // Keep the same element for iOS media controls and preserve the original
-  // timeline. Never save the temporary zero position during a source change.
-  const changeStream = useCallback((audio: HTMLAudioElement, end: number | null, point: number) => {
-    if (!src || streamEnd.current === end) return false;
-    playRequest.current++;
-    prepared.current = false;
-    autoPlayPending.current = false;
-    pendingPosition.current = point;
-    streamEnd.current = end;
-    setLoading(true);
-    setError(false);
-    setPosition(point);
-    audio.src = end === null ? src : `${src}?endMs=${end}`;
-    return true;
-  }, [src]);
-
-  const play = useCallback((audio: HTMLAudioElement, manual = false, refresh = true) => {
+  const play = useCallback((audio: HTMLAudioElement, manual = false) => {
     // An expired timer must not be bypassed by delayed metadata/autoplay.
     if (sleepTimer.check()) {
       if (!manual) return;
       sleepTimer.clearExpired();
     }
-    if (refresh && fullDuration.current && !timerOnly) {
-      const point = pendingPosition.current ?? audio.currentTime;
-      const end = sleepTimer.mediaEndMs(point, fullDuration.current, audio.playbackRate);
-      changeStream(audio, end, point);
-    }
-    wantsPlayback.current = true;
     autoPlayPending.current = false;
     const request = ++playRequest.current;
     declarePlaybackSession();
@@ -243,38 +203,12 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
     });
     // Start the audio context during a user gesture when the platform requires one.
     if (navigator.userActivation?.isActive ?? true) meterRef.current?.prepare();
-  }, [sleepTimer, syncPlaying, changeStream, timerOnly]);
-
-  // Refresh only on arm, replacement or cancellation, never on countdown ticks.
-  useEffect(() => {
-    let deadline = sleepTimer.getDeadline();
-    return sleepTimer.subscribe(() => {
-      if (deadline === sleepTimer.getDeadline()) return;
-      deadline = sleepTimer.getDeadline();
-      const audio = audioRef.current;
-      if (!audio || !fullDuration.current || restoring.current || sleepTimer.getSnapshot().status === "expired") return;
-      setTimerOnly(false);
-      const point = pendingPosition.current ?? audio.currentTime;
-      const resume = !audio.paused && !audio.ended;
-      const end = resume ? sleepTimer.mediaEndMs(point, fullDuration.current, audio.playbackRate) : null;
-      if (changeStream(audio, end, point) && resume) play(audio, false, false);
-    });
-  }, [changeStream, play, sleepTimer]);
-
-  function fallback(audio: HTMLAudioElement) {
-    // Other codecs and old recordings retain the ordinary wall-clock timer.
-    const point = pendingPosition.current ?? (audio.currentTime || readPosition(browserStorage(), id));
-    setTimerOnly(true);
-    const resume = wantsPlayback.current && !sleepTimer.check();
-    changeStream(audio, null, point);
-    if (resume) play(audio, false, false);
-  }
+  }, [sleepTimer, syncPlaying]);
 
   const pauseAndSave = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
     autoPlayPending.current = false;
-    wantsPlayback.current = false;
     playRequest.current++;
     audio.pause();
     syncPlaying(audio);
@@ -357,50 +291,20 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
     } else if (!disabled) play(audio, true);
   }
 
-  const seek = useCallback((audio: HTMLAudioElement, target: number) => {
-    const resume = !audio.paused && !audio.ended && !sleepTimer.check();
-    const end = resume && !timerOnly ? sleepTimer.mediaEndMs(target, fullDuration.current, audio.playbackRate) : null;
-    if (changeStream(audio, end, target)) {
-      if (resume) play(audio, false, false);
-    } else {
-      audio.currentTime = target;
-      setPosition(target);
-      persist(audio);
-    }
-  }, [changeStream, persist, play, sleepTimer, timerOnly]);
-
-  // Leave pointer capture to the native range control. WebKit otherwise
-  // stops emitting input events. Commit one request even if released outside.
-  const endDrag = useEffectEvent((event: Event) => {
-    if (!dragging.current) return;
-    dragging.current = false;
-    setPreview(null);
-    if (event.type === "pointerup" && preview !== null && audioRef.current) seek(audioRef.current, preview);
-  });
-  useEffect(() => {
-    const finish = (event: Event) => endDrag(event);
-    window.addEventListener("pointerup", finish);
-    window.addEventListener("pointercancel", finish);
-    window.addEventListener("blur", finish);
-    return () => {
-      window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", finish);
-      window.removeEventListener("blur", finish);
-    };
-  }, []);
-
   const skip = useCallback((delta: number) => {
     const audio = audioRef.current;
     if (!audio || !prepared.current || audio.error || restoring.current || !Number.isFinite(audio.duration)) return false;
     try {
-      const target = Math.min(fullDuration.current, Math.max(0, audio.currentTime + delta));
+      const target = Math.min(audio.duration, Math.max(0, audio.currentTime + delta));
       if (target === audio.currentTime) return false;
-      seek(audio, target);
-      return target > 0 && target < fullDuration.current;
+      audio.currentTime = target;
+      setPosition(target);
+      persist(audio);
+      return target > 0 && target < audio.duration;
     } catch {
       return false;
     }
-  }, [seek]);
+  }, [persist]);
 
   const skipBack = useCallback(() => skip(-10), [skip]);
   const skipForward = useCallback(() => skip(10), [skip]);
@@ -444,10 +348,6 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
     setRecoveryError("");
     let restored = false;
     try {
-      if (streamEnd.current !== null) {
-        changeStream(audio, null, before);
-        await waitForMetadata(audio, recovery.signal);
-      }
       await seekForRecovery(audio, previous, recovery.signal);
       if (recovery.signal.aborted) return;
       finishRecovery(browserStorage(), id, previous);
@@ -484,20 +384,9 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
   }
 
   function finish() {
-    const audio = audioRef.current;
-    if (!audio?.ended || !prepared.current || restoring.current) return;
-    wantsPlayback.current = false;
     setPlaying(false);
     setLoading(false);
-    if (streamEnd.current !== null) {
-      // A bounded EOF is a pause. The edition isn't finished and must not advance.
-      const point = Math.min(streamEnd.current / 1000, audio.currentTime || audio.duration);
-      sleepTimer.endOfClip();
-      setPosition(point);
-      try { savePosition(browserStorage(), id, point); } catch { /* Storage is optional. */ }
-      onProgress(id, point);
-      return;
-    }
+    if (restoring.current) return;
     lastSaved.current = 0;
     setPosition(0);
     if (audioRef.current) audioRef.current.currentTime = 0;
@@ -529,10 +418,9 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
     const active = timerState.status === "running";
     return (
       <button type="button" className="dn-key dn-timer-button" data-active={active}
-        aria-label={active ? `Pausa em ${describeTime(timerState.remainingSeconds)}. Alterar ou cancelar timer` : undefined}
-        aria-haspopup="dialog" disabled={missing} onClick={() => timerDialog.current?.showModal()}>
+        disabled={missing} onClick={() => timerDialog.current?.showModal()}>
         <span aria-hidden="true">◷</span>
-        {active ? <>Pausa em <strong>{formatClock(timerState.remainingSeconds)}</strong></>
+        {active ? <>Timer <strong>{formatClock(timerState.remainingSeconds)}</strong></>
           : timerState.status === "expired" ? "Timer encerrado" : "Timer"}
       </button>
     );
@@ -542,14 +430,13 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
     <>
       <audio ref={audioRef} src={src} preload="metadata"
         onLoadedMetadata={event => loadMetadata(event.currentTarget)}
-        onDurationChange={event => loadMetadata(event.currentTarget)}
+        onDurationChange={event => {
+          if (prepared.current && Number.isFinite(event.currentTarget.duration)) setDuration(event.currentTarget.duration);
+        }}
         onTimeUpdate={event => {
           const audio = event.currentTarget;
           if (sleepTimer.check() && !audio.paused && !audio.ended) audio.pause();
-          if (!prepared.current) loadMetadata(audio);
           if (!prepared.current || restoring.current || audio.ended) return;
-          // WebKit can send waiting after a seek without a second playing event.
-          if (!audio.paused && !audio.seeking && audio.readyState >= 2) setLoading(false);
           setPosition(audio.currentTime);
           persist(audio);
         }}
@@ -577,43 +464,37 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
           if (prepared.current) setLoading(false);
         }}
         onEnded={finish}
-        onError={event => {
-          if (!src || !event.currentTarget.error) return;
-          if (streamEnd.current !== null) fallback(event.currentTarget);
-          else { setPlaying(false); setLoading(false); setError(true); }
-        }} />
+        onError={() => { if (src) { setPlaying(false); setLoading(false); setError(true); } }} />
       <div className={compact ? "dn-hidden" : "dn-audio-face"}>
         <AudioMeter ref={meterRef} audioRef={audioRef} active={playing && !loading && !error && !missing} />
         <div className="dn-lcd">
           <div className="dn-lcd-status" role="status"><span>{description}</span><span className="dn-state"><RadioIcon name={stateIcon} size={13} />{stateLabel}</span></div>
           <h2 tabIndex={-1} id="dn-edition-heading">{recordingDate(file) ? dateLabel.replace(", ", ",\n") : dateLabel}</h2>
           <div className="dn-clock">
-            <span>{formatClock(displayPosition)}</span>
+            <span>{formatClock(position)}</span>
             {duration > 0 && <small>/ {formatClock(duration)}</small>}
           </div>
           <div className="dn-seek-wrap">
             <div aria-hidden="true" className="dn-seek-graphic">
-              <span className="dn-seek-heard" style={{ flexGrow: duration > 0 ? Math.min(1, displayPosition / duration) : 0 }} />
+              <span className="dn-seek-heard" style={{ flexGrow: duration > 0 ? Math.min(1, position / duration) : 0 }} />
               <span className="dn-seek-cursor" />
-              <span className="dn-seek-remaining" style={{ flexGrow: duration > 0 ? Math.max(0, 1 - displayPosition / duration) : 1 }} />
+              <span className="dn-seek-remaining" style={{ flexGrow: duration > 0 ? Math.max(0, 1 - position / duration) : 1 }} />
             </div>
           <input className="dn-seek" aria-label="Posição da gravação"
-            aria-valuetext={`${describeTime(displayPosition)}${duration > 0 ? ` de ${describeTime(duration)}` : ""}`}
+            aria-valuetext={`${describeTime(position)}${duration > 0 ? ` de ${describeTime(duration)}` : ""}`}
             type="range" min={0} max={duration} step={1} disabled={disabled}
-            value={duration > 0 ? Math.min(duration, displayPosition) : 0}
-            onPointerDown={event => {
-              if (event.isPrimary && event.button === 0) dragging.current = timerState.status === "running";
-            }}
+            value={duration > 0 ? Math.min(duration, position) : 0}
             onChange={event => {
-              const target = Number(event.target.value);
-              if (dragging.current) setPreview(target);
-              else if (audioRef.current) seek(audioRef.current, target);
+              const audio = audioRef.current;
+              if (!audio) return;
+              audio.currentTime = Number(event.target.value);
+              setPosition(audio.currentTime);
+              persist(audio);
             }} />
           </div>
         </div>
         {controls()}
         {timerControl()}
-        {!compactVisible && timerOnly && timerState.status === "running" && <p role="status" className="dn-notice">{timerNotice}</p>}
         {invalidCheckpoint ? (
           <div className="dn-recovery">
             <p>O ponto anterior está fora da gravação.</p>
@@ -638,8 +519,8 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
         {missing && <p role="status" className="dn-notice">Escolha outra data no catálogo para ouvir.</p>}
       </div>
       <p className="sr-only" role="status">{message}</p>
-      <p className="sr-only" role="status">{compact && timerState.status === "expired" ? "Tempo encerrado. Reprodução pausada." : ""}</p>
-      <SleepTimerDialog dialogRef={timerDialog} timer={sleepTimer} state={timerState} limitedUnavailable={timerOnly} />
+      <p className="sr-only" role="status">{timerState.status === "expired" ? "Tempo encerrado. Reprodução pausada." : ""}</p>
+      <SleepTimerDialog dialogRef={timerDialog} timer={sleepTimer} state={timerState} />
       {compactVisible && (
         <div className="dn-compact" ref={compactRef} aria-label="Player compacto">
           <div className="dn-compact-meta">
@@ -648,7 +529,6 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
           </div>
           {controls(true)}
           {timerControl()}
-          {timerOnly && timerState.status === "running" && <p role="status" className="dn-notice">{timerNotice}</p>}
           <button type="button" className="dn-key dn-compact-return" onClick={onReturnToRadio}>
             <RadioIcon name="arrow-left" size={16} /> Voltar ao rádio
           </button>

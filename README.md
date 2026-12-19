@@ -155,10 +155,6 @@ Rel_R(postproc, ffm, "Usa FFmpeg")
 UpdateLayoutConfig($c4ShapeInRow="4", $c4BoundaryInRow="1")
 ```
 
-## Timer de reprodução
-
-Abra **Timer** no player, escolha uma duração e use **Continuar** para retomar a gravação após a pausa. Você pode alterar ou cancelar a contagem pelo mesmo botão. A [avaliação de experiência e os critérios de teste](docs/TIMER_DE_REPRODUCAO.md) explicam o funcionamento com a tela bloqueada e os limites por formato.
-
 ## Decisões de Engenharia
 
 Para entender os desafios enfrentados (Limites de Memória no Render, Bloqueios de IP, Mudanças de Sample Rate, Espaço em Disco) e como os resolvemos com padrões de software, leia a página dedicada:
