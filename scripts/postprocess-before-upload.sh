@@ -57,3 +57,10 @@ fi
 
 printf 'AUDIO_SOURCE=%s\n' "$selected_source" >> "$GITHUB_ENV"
 echo "Audio selected for MP3: $selected_source"
+
+# rclone reads these flags on every upload attempt. Keep timing optional so a
+# missing capture list or a malformed clock never prevents audio publication.
+parts="$(dirname "$source_path")/concat_list.txt"
+if [[ -f "$parts" ]] && clock="$("$python_bin" -m processing.broadcast "$parts" "$selected_source")"; then
+  printf 'RCLONE_METADATA=true\nRCLONE_METADATA_SET=%s\n' "$clock" >> "$GITHUB_ENV"
+fi

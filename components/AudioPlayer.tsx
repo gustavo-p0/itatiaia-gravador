@@ -8,6 +8,7 @@ import SleepTimerDialog from "@/components/SleepTimerDialog";
 import type { SleepTimer } from "@/lib/sleep-timer.mjs";
 import { browserStorage, checkpoint, discardCheckpoint, finishRecovery, readCheckpoint, readPosition, savePosition } from "@/lib/listening-progress.mjs";
 import { recordingDate, recordingLabel, type Recording } from "@/lib/recordings.mjs";
+import { broadcastTime } from "@/lib/broadcast-clock.mjs";
 import { seekForRecovery } from "@/lib/recovery-seek.mjs";
 import { describeTime, formatClock, formatListeningPoint } from "@/lib/utils";
 
@@ -83,6 +84,17 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
   const invalidCheckpoint = duration > 0 && previous >= duration;
   const canUndo = previous > 0 && duration > 0 && !invalidCheckpoint && !missing && !error && !recovering;
   const dateLabel = recordingLabel(file);
+  const radioTime = missing || error ? null : broadcastTime(file.broadcast, position, duration);
+  const estimated = file.broadcast?.reconstructed;
+  const radioLabel = estimated ? "Horário aproximado da transmissão" : "Horário da transmissão";
+  const radioClock = radioTime && (
+    <time className="dn-broadcast" dateTime={radioTime} title={`${radioLabel} em Brasília`}>
+      <span className="sr-only">{radioLabel} em Brasília, </span>
+      {estimated && <span aria-hidden="true">≈</span>}
+      {radioTime}
+      <small aria-hidden="true">na rádio</small>
+    </time>
+  );
 
   useEffect(() => { onStatus(status); }, [onStatus, status]);
 
@@ -468,7 +480,11 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
       <div className={compact ? "dn-hidden" : "dn-audio-face"}>
         <AudioMeter ref={meterRef} audioRef={audioRef} active={playing && !loading && !error && !missing} />
         <div className="dn-lcd">
-          <div className="dn-lcd-status" role="status"><span>{description}</span><span className="dn-state"><RadioIcon name={stateIcon} size={13} />{stateLabel}</span></div>
+          <div className="dn-lcd-status">
+            {radioClock}
+            <span className={radioClock ? "sr-only" : undefined}>{description}</span>
+            <span className="dn-state" role="status"><RadioIcon name={stateIcon} size={13} />{stateLabel}</span>
+          </div>
           <h2 tabIndex={-1} id="dn-edition-heading">{recordingDate(file) ? dateLabel.replace(", ", ",\n") : dateLabel}</h2>
           <div className="dn-clock">
             <span>{formatClock(position)}</span>
@@ -481,7 +497,7 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
               <span className="dn-seek-remaining" style={{ flexGrow: duration > 0 ? Math.max(0, 1 - position / duration) : 1 }} />
             </div>
           <input className="dn-seek" aria-label="Posição da gravação"
-            aria-valuetext={`${describeTime(position)}${duration > 0 ? ` de ${describeTime(duration)}` : ""}`}
+            aria-valuetext={`${describeTime(position)}${duration > 0 ? ` de ${describeTime(duration)}` : ""}${radioTime ? `. ${radioLabel}, ${radioTime}` : ""}`}
             type="range" min={0} max={duration} step={1} disabled={disabled}
             value={duration > 0 ? Math.min(duration, position) : 0}
             onChange={event => {
@@ -524,7 +540,10 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
       {compactVisible && (
         <div className="dn-compact" ref={compactRef} aria-label="Player compacto">
           <div className="dn-compact-meta">
-            <span><RadioIcon name={stateIcon} size={18} /> {recordingLabel(file, true)} · {stateLabel}</span>
+            <span>
+              {radioClock}
+              <RadioIcon name={stateIcon} size={18} /> {recordingLabel(file, true)} · {stateLabel}
+            </span>
             <span>{formatClock(position)}</span>
           </div>
           {controls(true)}
