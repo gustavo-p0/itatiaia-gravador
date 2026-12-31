@@ -88,13 +88,13 @@ O recorte máximo aceito automaticamente é de uma hora. Essa restrição é int
 
 ### Horário da transmissão
 
-O indicador **na rádio** acompanha a posição do áudio no horário de Brasília. Se o primeiro trecho do MP3 corresponde a 00:13:00, avançar 10 segundos mostra 00:13:10. A barra, os pontos salvos e o timer de pausa continuam independentes desse horário.
+O ícone de relógio acompanha a hora e os minutos da transmissão no horário de Brasília. Se a gravação começa às 00:13 em ponto, avançar um minuto leva o indicador a **00:14 na rádio**. A barra, os pontos salvos e o timer de pausa continuam independentes desse horário.
 
 Antes do upload, `processing.broadcast` percorre de trás para frente os WAVs aceitos em `concat_list.txt`. A última escrita do FFmpeg em cada parte marca o fim da captura. A contagem de amostras do WAV escolhido para a compressão determina quanto de cada parte foi mantido, inclusive quando o corte atravessa uma troca de stream. O cálculo independe da duração prevista do programa e do horário de envio ao Drive.
 
 O script passa ao rclone a propriedade `dn-clock` no formato `posição_em_ms:instante_unix_em_ms`, com partes separadas por `|`. A API entrega apenas os pontos do relógio ao player. Se faltar uma parte ou o mapa ultrapassar o limite do Drive, o upload segue sem o relógio. A referência é a chegada do áudio ao gravador. A latência do stream e interrupções internas à mesma parte podem causar diferenças em relação ao estúdio.
 
-Nas edições anteriores à propriedade, o símbolo **≈** indica uma reconstrução dos registros do GitHub Actions. Em `data/broadcast-history.json`, cada entrada guarda o identificador da execução, a duração codificada em segundos e pares de posição e instante em milissegundos. Foram usados os horários de conclusão das partes e as durações registradas pelo FFmpeg. A referência só vale para o nome original e duração compatível, com tolerância de um segundo. A verificação usa o tamanho completo no Drive e a taxa fixa de 96 kbit/s dessas edições. Na ausência do tamanho, usa a duração informada pelo navegador. Sem referência válida, o player mantém a exibição de tempo decorrido.
+Para edições antigas, o horário foi reconstruído com os registros do GitHub Actions. Em `data/broadcast-history.json`, cada entrada guarda o identificador da execução, a duração codificada em segundos e pares de posição e instante em milissegundos. Foram usados os horários de conclusão das partes e as durações registradas pelo FFmpeg. A referência só vale para o nome original e duração compatível, com tolerância de um segundo. A verificação usa o tamanho completo no Drive e a taxa fixa de 96 kbit/s dessas edições. Na ausência do tamanho, usa a duração informada pelo navegador. Sem referência válida, o player mantém a exibição de tempo decorrido.
 
 Para validar o pipeline localmente, instale FFmpeg/ffprobe e Python 3.12 e execute `python3 -m unittest discover -s processing/tests -v`. As decisões de arquitetura estão registradas em `docs/DECISOES_TECNICAS.md`. O motor de fingerprint depende das bibliotecas listadas em `processing/requirements.txt` e da revisão do `audfprint` acima.
 
