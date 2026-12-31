@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { google } from "googleapis";
+import { recordingForPlayer } from "@/lib/recording-metadata.mjs";
 
 function getServiceAccountAuth() {
   const credsStr = process.env.GOOGLE_SERVICE_ACCOUNT_KEY;
@@ -39,7 +40,7 @@ export async function GET() {
 
     const response = await drive.files.list({
       q: `'${folderId}' in parents`,
-      fields: 'files(id,name,createdTime,size,mimeType,webContentLink)',
+      fields: 'files(id,name,createdTime,size,mimeType,webContentLink,properties)',
       orderBy: 'createdTime desc',
     });
 
@@ -51,7 +52,7 @@ export async function GET() {
     });
 
     return NextResponse.json(
-      { files },
+      { files: files.map(recordingForPlayer) },
       {
         headers: {
           'Cache-Control': 'public, max-age=0, s-maxage=60, stale-while-revalidate=30',

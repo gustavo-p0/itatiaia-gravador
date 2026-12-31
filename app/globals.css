@@ -112,6 +112,15 @@ body {
 
 .dn-lcd-status, .dn-clock { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .dn-lcd-status { font: 400 16px/1.2 var(--font-pixel), monospace; align-items: center; }
+.dn-broadcast {
+  display: flex;
+  align-items: baseline;
+  font: 700 17px/1.2 var(--font-inter), system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dn-broadcast small { margin-left: 6px; font: 600 12px/1 var(--font-chakra), sans-serif; }
+.dn-compact .dn-broadcast { margin-bottom: 3px; color: var(--dn-lcd); }
 .dn-state { display: inline-flex; flex: none; align-items: center; gap: 5px; }
 .dn-lcd h2 { font: 400 27px/.96 var(--font-pixel), monospace; min-height: 2lh; white-space: pre-line; overflow-wrap: anywhere; }
 .dn-lcd h2:focus-visible { outline-color: var(--dn-ink); }
@@ -356,6 +365,8 @@ body {
   .dn-transport { grid-template-columns: 65px minmax(0, 1fr) 65px; }
   .dn-clock { font-size: 36px; }
   .dn-clock small { font-size: 20px; }
+  .dn-broadcast { font-size: 15px; }
+  .dn-broadcast small { font-size: 11px; margin-left: 4px; }
 }
 
 @media (min-width: 768px) {

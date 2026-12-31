@@ -45,6 +45,30 @@ class WorkflowFallbackTests(unittest.TestCase):
         self.assertNotIn("::warning::", result.stdout + result.stderr)
         self.assertNotIn("::error::", result.stdout + result.stderr)
 
+    def test_original_capture_clock_reaches_rclone_even_without_detector(self):
+        folder = Path(self.folder.name)
+        part = folder / "itatiaia_part_1.wav"
+        shutil.copyfile(self.raw, part)
+        end = 1_798_600_002
+        os.utime(part, (end, end))
+        (folder / "concat_list.txt").write_text(f"file '{part.name}'\n")
+
+        result = self._run(folder / "not-installed.py")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env = self.environment_file.read_text().splitlines()
+        self.assertIn("RCLONE_METADATA=true", env)
+        self.assertIn("RCLONE_METADATA_SET=dn-clock=0:1798600000000", env)
+
+    def test_missing_part_never_blocks_the_upload(self):
+        folder = Path(self.folder.name)
+        (folder / "concat_list.txt").write_text("file 'itatiaia_part_1.wav'\n")
+
+        result = self._run(folder / "not-installed.py")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.environment_file.read_text().splitlines(), [f"AUDIO_SOURCE={self.raw.resolve()}"])
+
     def test_broken_fingerprint_matcher_keeps_original_without_alerts(self):
         matcher = Path(self.folder.name) / "broken.py"
         matcher.write_text("raise RuntimeError('temporary processing failure')\n")
