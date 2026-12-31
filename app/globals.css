@@ -119,6 +119,7 @@ body {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.dn-broadcast .dn-icon { align-self: center; margin-right: 5px; }
 .dn-broadcast small { margin-left: 6px; font: 600 12px/1 var(--font-chakra), sans-serif; }
 .dn-compact .dn-broadcast { margin-bottom: 3px; color: var(--dn-lcd); }
 .dn-state { display: inline-flex; flex: none; align-items: center; gap: 5px; }

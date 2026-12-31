@@ -90,7 +90,7 @@ const AudioPlayer = forwardRef<AudioPlayerHandle, AudioPlayerProps>(function Aud
   const radioClock = radioTime && (
     <time className="dn-broadcast" dateTime={radioTime} title={`${radioLabel} em Brasília`}>
       <span className="sr-only">{radioLabel} em Brasília, </span>
-      {estimated && <span aria-hidden="true">≈</span>}
+      <RadioIcon name="clock" size={16} />
       {radioTime}
       <small aria-hidden="true">na rádio</small>
     </time>
